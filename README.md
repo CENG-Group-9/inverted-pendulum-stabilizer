@@ -3,26 +3,26 @@ Project of Group-9 for Gebze Technical University CSE396 class which aims to bal
 
 ## Project layout
 - `src/firmware/` — control loop on the microcontroller (separate team, own toolchain)
-- `src/gui/` — Qt6 desktop app, split into modules:
-  - `core/` — data, units, parsing, interfaces (`pendulum_gui_core`, testable without a display)
-  - `app/` — executable, wires sources to views
-  - `twin/`, `plots/`, `control_panel/` — view modules (to be added; they may depend on `core/` only)
+- `src/gui/` — C++20 desktop app (GLFW, OpenGL 3.3, Dear ImGui with docking, ImPlot, assimp, libserialport):
+  - `core/` — protocol types, telemetry/ack parser, command encoder, `PendulumLink` (`pendulum_gui_core`, testable without a display or serial port)
+  - `app/` — executable: serial port, docking windows, live plots, 3D digital twin, control panel, emergency stop
+  - `tests/` — unit tests for `core/`, run with `ctest`
+  - `libs/` — vendored ImGui, ImPlot, glad, glm
 - `src/models/` — `environment.yml` plus the `rl/` and `lqr/` model work
 
 ## Setup for development and build
 ### GUI
-For gui development, opengl GLFW, and OpenGL headers must be installed on your system
+Needs a C++20 compiler, CMake 3.25+, Ninja, GLFW, assimp, libserialport and pkg-config.
 #### Arch
-`sudo pacman -S base-devel cmake vulkan-headers qt6-base qt6-serialport qt6-3d qt6-declarative`
+`sudo pacman -S base-devel cmake ninja glfw assimp libserialport pkgconf`
 
 #### Ubuntu
-`sudo apt-get update && sudo apt-get install -y cmake libvulkan-dev qt6-base-dev libqt6serialport6-dev qt6-3d-dev qt6-declarative-dev`
+`sudo apt-get update && sudo apt-get install -y build-essential cmake ninja-build pkg-config libglfw3-dev libgl1-mesa-dev libassimp-dev libserialport-dev libx11-dev`
 
-#### Windows
-1. Download the Qt Online Installer from the official Qt website (Open Source version).
-2. Run the installer and select the latest Qt 6.x version.
-3. Ensure you check the boxes for Desktop C++ (MSVC or MinGW for Windows) and Qt Serial Port.
-4. Add the Qt installation path to your system's Environment Variables so CMake can find it.
+#### Windows (MSYS2)
+1. Install [MSYS2](https://www.msys2.org/) and open the "MSYS2 MINGW64" shell.
+2. `pacman -S --needed mingw-w64-x86_64-toolchain mingw-w64-x86_64-cmake mingw-w64-x86_64-ninja mingw-w64-x86_64-pkgconf mingw-w64-x86_64-glfw mingw-w64-x86_64-assimp mingw-w64-x86_64-libserialport`
+3. Add `C:\msys64\mingw64\bin` to `PATH` so CMake finds the compiler and libraries.
 
 ### Models
 Run `conda env create -f src/models/environment.yml` to create the conda environment.
@@ -44,6 +44,8 @@ ctest --preset debug          # run unit tests
 ```
 `src/gui/build.sh` and `src/gui/build.bat` do the first two steps for you.
 Without presets: `cmake -S . -B build && cmake --build build`.
+Only the core library and its tests, without GLFW/assimp/libserialport:
+`cmake -S . -B build/core-only -G Ninja -DPENDULUM_BUILD_APP=OFF && cmake --build build/core-only && ctest --test-dir build/core-only`.
 
 ### Models
 ```bash

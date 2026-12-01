@@ -13,8 +13,8 @@ jobs:
       - name: Install Dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake ninja-build libglfw3-dev libgl1-mesa-dev \
-            libassimp-dev libx11-dev
+          sudo apt-get install -y cmake ninja-build pkg-config libglfw3-dev libgl1-mesa-dev \
+            libassimp-dev libserialport-dev libx11-dev
 
       - name: Configure
         working-directory: src/gui
@@ -23,3 +23,7 @@ jobs:
       - name: Build
         working-directory: src/gui
         run: cmake --build --preset debug --parallel
+
+      - name: Unit tests
+        working-directory: src/gui
+        run: ctest --preset debug
