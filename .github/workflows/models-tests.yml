@@ -1,0 +1,33 @@
+name: Models Tests
+
+# Runs only when the Python models (simulation, LQR, RL) or this file change.
+on:
+  push:
+    paths:
+      - "src/models/**"
+      - ".github/workflows/models-tests.yml"
+  pull_request:
+    paths:
+      - "src/models/**"
+      - ".github/workflows/models-tests.yml"
+
+jobs:
+  pytest:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Set Up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # RL packages (torch, stable-baselines3) are left out; the tests do not need them.
+      - name: Install Dependencies
+        run: python -m pip install numpy scipy pytest gymnasium mujoco
+
+      - name: Run Tests
+        working-directory: src/models
+        run: python -m pytest -q tests
