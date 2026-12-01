@@ -9,11 +9,26 @@ option(PENDULUM_BUILD_TESTS "Build the unit tests" ON)
 
 # Display-free core: protocol, parser and link logic; no GLFW, ImGui, OpenGL or libserialport.
 add_library(pendulum_gui_core STATIC
-    core/demo_telemetry.cpp
+    core/cart_control.cpp
+    core/cart_pole_simulator.cpp
+    core/command_line_options.cpp
+    core/command_parser.cpp
     core/device_line.cpp
+    core/gui_settings.cpp
     core/line_splitter.cpp
+    core/lqr_design.cpp
     core/pendulum_link.cpp
+    core/plot_export.cpp
     core/protocol.cpp
+    core/reconnect_policy.cpp
+    core/recording_format.cpp
+    core/recordings_folder.cpp
+    core/run_metrics.cpp
+    core/session_log.cpp
+    core/session_recorder.cpp
+    core/session_replay.cpp
+    core/sim_script.cpp
+    core/simulated_serial_port.cpp
     core/telemetry_rate.cpp)
 target_include_directories(pendulum_gui_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_features(pendulum_gui_core PUBLIC cxx_std_20)
@@ -25,7 +40,11 @@ endif()
 
 if(PENDULUM_BUILD_TESTS)
     enable_testing()
-    foreach(test_name protocol_tests line_splitter_tests pendulum_link_tests telemetry_rate_tests)
+    foreach(test_name protocol_tests line_splitter_tests pendulum_link_tests telemetry_rate_tests
+            command_parser_tests lqr_design_tests cart_pole_simulator_tests simulated_serial_port_tests
+            recording_tests run_metrics_tests cart_control_tests cart_control_end_to_end_tests
+            reconnect_policy_tests gui_settings_tests plot_export_tests session_log_tests
+            recording_source_tests command_line_and_script_tests)
         add_executable(${test_name} tests/${test_name}.cpp)
         target_link_libraries(${test_name} PRIVATE pendulum_gui_core)
         if(MSVC)
@@ -48,6 +67,7 @@ if(PENDULUM_BUILD_APP)
     add_executable(pendulum-gui app/main.cpp
         app/libserialport_port.cpp
         app/stb_image.cpp
+        app/stb_image_write.cpp
         libs/imgui/imgui.cpp libs/imgui/imgui_draw.cpp libs/imgui/imgui_widgets.cpp
         libs/imgui/imgui_tables.cpp libs/imgui/imgui_demo.cpp
         libs/imgui/backends/imgui_impl_glfw.cpp libs/imgui/backends/imgui_impl_opengl3.cpp
@@ -62,7 +82,8 @@ if(PENDULUM_BUILD_APP)
 
     target_compile_definitions(pendulum-gui PRIVATE
         PENDULUM_SHADER_DIR="${CMAKE_CURRENT_SOURCE_DIR}/app/shaders"
-        PENDULUM_ASSET_DIR="${CMAKE_CURRENT_SOURCE_DIR}/app/assets")
+        PENDULUM_ASSET_DIR="${CMAKE_CURRENT_SOURCE_DIR}/app/assets"
+        PENDULUM_DEFAULT_LAYOUT="${CMAKE_CURRENT_SOURCE_DIR}/imgui_default.ini")
 
     target_include_directories(pendulum-gui PRIVATE libs libs/glad libs/imgui libs/implot libs/imgui/backends libs/KHR)
     target_link_libraries(pendulum-gui PRIVATE pendulum_gui_core glfw OpenGL::GL assimp::assimp

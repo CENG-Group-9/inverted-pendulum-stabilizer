@@ -33,3 +33,12 @@ models/weights/
 # OS
 .DS_Store
 Thumbs.db
+
+# Recordings written by the GUI
+recordings/
+
+# Remembered port and controller of the GUI
+src/gui/pendulum_gui_settings.txt
+
+# ImGui window layout (first launch starts from src/gui/imgui_default.ini)
+src/gui/imgui.ini

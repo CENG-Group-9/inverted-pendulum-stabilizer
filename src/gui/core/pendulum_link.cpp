@@ -7,6 +7,8 @@
 #include <variant>
 
 #include "core/device_line.h"
+#include "core/session_data.h"
+#include "core/simulated_serial_port.h"
 
 namespace pendulum::gui {
 namespace {
@@ -24,17 +26,44 @@ bool has_elapsed(double now_seconds, double start_seconds, double interval_secon
 PendulumLink::PendulumLink(std::unique_ptr<ISerialPort> serial_port)
     : serial_port_{std::move(serial_port)} {}
 
-bool PendulumLink::connect(const std::string& device_path) {
+bool PendulumLink::connect(const std::string& device_path, std::optional<double> now_seconds) {
     disconnect();
     reset_link_state();
+    connect_seconds_ = now_seconds;
     if (!serial_port_ || !serial_port_->open(device_path)) {
         return false;
     }
     state_ = LinkState::Open;
+    source_ = device_path == kSimulationPortName ? std::string{kSimulationSource}
+                                                  : std::string{kSerialSourcePrefix} + device_path;
+    for (ILinkObserver* observer : observers_) {
+        observer->on_link_opened(source_, observer_time_seconds());
+    }
+    // Safe direction: a stop that never got confirmed is sent again on the new connection.
+    if (emergency_stop_status_ == EmergencyStopStatus::GaveUp ||
+        emergency_stop_status_ == EmergencyStopStatus::WriteFailed ||
+        emergency_stop_status_ == EmergencyStopStatus::NotConnected) {
+        [[maybe_unused]] const std::optional<int> command_id = emergency_stop();
+    }
     return true;
 }
 
+void PendulumLink::add_observer(ILinkObserver* observer) {
+    if (observer != nullptr && std::ranges::find(observers_, observer) == observers_.end()) {
+        observers_.push_back(observer);
+    }
+}
+
+void PendulumLink::remove_observer(ILinkObserver* observer) {
+    std::erase(observers_, observer);
+}
+
 void PendulumLink::disconnect() {
+    if (state_ != LinkState::Disconnected) {
+        for (ILinkObserver* observer : observers_) {
+            observer->on_link_closed(observer_time_seconds());
+        }
+    }
     if (serial_port_ && serial_port_->is_open()) {
         serial_port_->close();
     }
@@ -59,15 +88,9 @@ void PendulumLink::reset_link_state() {
     last_telemetry_seconds_.reset();
     last_heartbeat_seconds_.reset();
     latest_poll_seconds_.reset();
-    last_command_id_ = 0;
+    // Command ids are never reset: a late ack of an earlier connection must match nothing now.
     consecutive_write_failures_ = 0;
-    emergency_stop_status_ = EmergencyStopStatus::None;
-    emergency_stop_reason_.clear();
-    emergency_command_id_ = 0;
-    emergency_attempt_count_ = 0;
-    has_emergency_write_succeeded_ = false;
-    last_emergency_attempt_seconds_.reset();
-    is_release_required_ = false;
+    // The emergency stop outcome and the release latch are kept on purpose.
 }
 
 void PendulumLink::poll(double now_seconds) {
@@ -127,16 +150,19 @@ void PendulumLink::read_incoming(double now_seconds,
         }
         spread_start_seconds = std::min(spread_start_seconds, now_seconds);
     }
+    // Other lines are stamped like the telemetry sample before them, so time stays in order.
+    double line_stamp_seconds = spread_start_seconds;
     std::size_t telemetry_index{0};
     for (const DeviceLine& line : parsed_lines) {
         if (const auto* telemetry = std::get_if<Telemetry>(&line)) {
             ++telemetry_index;
             const double fraction =
                 static_cast<double>(telemetry_index) / static_cast<double>(telemetry_count);
-            handle_telemetry(*telemetry,
-                             spread_start_seconds + (now_seconds - spread_start_seconds) * fraction);
+            line_stamp_seconds =
+                spread_start_seconds + (now_seconds - spread_start_seconds) * fraction;
+            handle_telemetry(*telemetry, line_stamp_seconds);
         } else {
-            handle_line(line);
+            handle_line(line, line_stamp_seconds);
         }
     }
     if (has_port_failed) {
@@ -149,15 +175,27 @@ void PendulumLink::handle_telemetry(Telemetry telemetry, double stamp_seconds) {
     latest_telemetry_ = telemetry;
     telemetry_history_.push(telemetry);
     last_telemetry_seconds_ = stamp_seconds;
+    for (ILinkObserver* observer : observers_) {
+        observer->on_telemetry(telemetry);
+    }
 }
 
-void PendulumLink::handle_line(const DeviceLine& line) {
+void PendulumLink::handle_line(const DeviceLine& line, double stamp_seconds) {
     if (const auto* ack = std::get_if<Ack>(&line)) {
+        for (ILinkObserver* observer : observers_) {
+            observer->on_ack(*ack, stamp_seconds);
+        }
         handle_ack(*ack);
     } else if (const auto* mode_line = std::get_if<ModeLine>(&line)) {
         mode_ = mode_line->mode;
+        for (ILinkObserver* observer : observers_) {
+            observer->on_mode(mode_line->mode, stamp_seconds);
+        }
     } else if (const auto* fault_line = std::get_if<FaultLine>(&line)) {
         last_fault_ = fault_line->name;
+        for (ILinkObserver* observer : observers_) {
+            observer->on_fault(fault_line->name, stamp_seconds);
+        }
     }
 }
 
@@ -186,6 +224,13 @@ void PendulumLink::handle_ack(const Ack& ack) {
     result.reason = ack.reason;
     if (ack.is_accepted && pending->command.kind == CommandKind::SetController) {
         confirmed_controller_ = pending->command.controller;
+    }
+    if (ack.is_accepted && pending->command.kind == CommandKind::Idle &&
+        emergency_stop_status_ != EmergencyStopStatus::Sending) {
+        // The device confirmed Idle: the emergency stop is released.
+        is_release_required_ = false;
+        emergency_stop_status_ = EmergencyStopStatus::None;
+        emergency_stop_reason_.clear();
     }
     last_command_result_ = result;
     pending_commands_.erase(pending);
@@ -305,6 +350,9 @@ std::optional<std::string_view> PendulumLink::command_block_reason(CommandKind k
     if (state_ == LinkState::Stale) {
         return "Telemetry is stale";
     }
+    if (!mode_) {
+        return "Device mode unknown";
+    }
     return std::nullopt;
 }
 
@@ -316,10 +364,10 @@ std::optional<int> PendulumLink::send_command(Command command) {
     if (!write_line(command.encode())) {
         return std::nullopt;
     }
-    if (command.kind == CommandKind::Idle) {
-        is_release_required_ = false;
-    }
     pending_commands_.push_back(PendingCommand{command, latest_poll_seconds_});
+    for (ILinkObserver* observer : observers_) {
+        observer->on_command_sent(command, observer_time_seconds());
+    }
     return command.id;
 }
 
@@ -366,8 +414,20 @@ std::optional<int> PendulumLink::send_set_controller(ControllerKind controller) 
 
 std::optional<int> PendulumLink::emergency_stop() {
     if (state_ == LinkState::Disconnected) {
+        // Nothing can be sent, but the request is latched: no automatic reconnect, and the stop
+        // goes out as soon as the operator connects again.
+        std::erase_if(pending_commands_, [](const PendingCommand& entry) {
+            return entry.command.kind == CommandKind::Idle;
+        });
+        emergency_stop_status_ = EmergencyStopStatus::NotConnected;
+        emergency_stop_reason_.clear();
+        is_release_required_ = true;
         return std::nullopt;
     }
+    // An Idle still waiting for its ack must not release this newer stop.
+    std::erase_if(pending_commands_, [](const PendingCommand& entry) {
+        return entry.command.kind == CommandKind::Idle;
+    });
     emergency_command_id_ = ++last_command_id_;
     emergency_stop_status_ = EmergencyStopStatus::Sending;
     emergency_stop_reason_.clear();
@@ -376,6 +436,10 @@ std::optional<int> PendulumLink::emergency_stop() {
     last_emergency_attempt_seconds_ = latest_poll_seconds_;
     is_release_required_ = true;
     attempt_emergency_stop_write();
+    for (ILinkObserver* observer : observers_) {
+        observer->on_command_sent(Command{.id = emergency_command_id_, .kind = CommandKind::EmergencyStop},
+                                  observer_time_seconds());
+    }
     return emergency_command_id_;
 }
 } // namespace pendulum::gui

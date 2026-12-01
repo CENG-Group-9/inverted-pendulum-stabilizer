@@ -2,44 +2,44 @@
 #include <optional>
 #include <string_view>
 
-#include "core/demo_telemetry.h"
 #include "core/pendulum_link.h"
 #include "core/ring_buffer.h"
+#include "core/session_replay.h"
 
 namespace pendulum::gui {
-// Chooses what the UI shows: the link's telemetry, or synthetic demo data when demo is on.
+// Chooses what the UI shows: the link's telemetry, labelled when it comes from the simulator, or
+// a loaded replay while no link is connected. A connected link always wins over a replay.
 class TelemetryView {
   public:
-    void set_demo_enabled(bool is_enabled) {
-        if (is_enabled && !is_demo_enabled_) {
-            demo_history_.clear();
-        }
-        is_demo_enabled_ = is_enabled;
+    // Marks the connected link as the built-in simulator, so its data is labelled as simulated.
+    void set_simulated(bool is_simulated) { is_simulated_ = is_simulated; }
+    [[nodiscard]] bool is_simulated() const { return is_simulated_; }
+
+    void set_replay(const SessionReplay* replay) { replay_ = replay; }
+
+    void update(const PendulumLink& link, double) {
+        link_ = &link;
+        is_replaying_ = replay_ != nullptr && replay_->is_loaded() && !link.is_connected();
     }
 
-    [[nodiscard]] bool is_demo_enabled() const { return is_demo_enabled_; }
+    [[nodiscard]] bool is_replaying() const { return is_replaying_; }
 
-    void update(const PendulumLink& link, double now_seconds) {
-        link_ = &link;
-        if (!is_demo_enabled_) {
-            return;
-        }
-        demo_history_.push(demo_telemetry(now_seconds));
+    // The time the plots scroll with: the replay position while replaying, else the live time.
+    [[nodiscard]] double plot_time_seconds(double live_seconds) const {
+        return is_replaying_ ? replay_->position_seconds() : live_seconds;
     }
 
     [[nodiscard]] std::optional<Telemetry> latest() const {
-        if (is_demo_enabled_) {
-            return demo_history_.is_empty() ? std::nullopt
-                                            : std::optional<Telemetry>{demo_history_.at(
-                                                  demo_history_.size() - 1)};
+        if (is_replaying_) {
+            return replay_->latest_sample();
         }
         return link_ != nullptr ? link_->latest_telemetry() : std::nullopt;
     }
 
     // Why the shown data is not live device data, or nullopt when it is.
     [[nodiscard]] std::optional<std::string_view> data_warning() const {
-        if (is_demo_enabled_) {
-            return "DEMO DATA";
+        if (is_replaying_) {
+            return "REPLAY";
         }
         if (link_ == nullptr || link_->state() == LinkState::Disconnected ||
             link_->state() == LinkState::Open) {
@@ -48,19 +48,24 @@ class TelemetryView {
         if (link_->state() == LinkState::Stale) {
             return "STALE DATA";
         }
+        if (is_simulated_) {
+            return "SIMULATION";
+        }
         return std::nullopt;
     }
 
     [[nodiscard]] const RingBuffer<Telemetry>& history() const {
-        if (is_demo_enabled_ || link_ == nullptr) {
-            return demo_history_;
+        if (is_replaying_) {
+            return replay_->history();
         }
-        return link_->telemetry_history();
+        return link_ != nullptr ? link_->telemetry_history() : empty_history_;
     }
 
   private:
-    bool is_demo_enabled_{false};
+    bool is_simulated_{false};
+    bool is_replaying_{false};
     const PendulumLink* link_{nullptr};
-    RingBuffer<Telemetry> demo_history_{PendulumLink::kHistoryCapacity};
+    const SessionReplay* replay_{nullptr};
+    RingBuffer<Telemetry> empty_history_{1};
 };
 } // namespace pendulum::gui

@@ -5,7 +5,10 @@
 #include <GLFW/glfw3.h>
 #include <imgui.h>
 
+#include <array>
 #include <cstddef>
+#include <cstdio>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -14,6 +17,7 @@
 #include "helpers/orbit_camera.h"
 #include "helpers/render_system.h"
 #include "helpers/shader.h"
+#include "core/cart_control.h"
 #include "core/protocol.h"
 
 namespace pendulum::gui {
@@ -127,6 +131,61 @@ class DigitalTwin {
         render_system_.update(entities_, camera_, lights_, aspect_ratio);
     }
 
+    // Marks the soft limit and the hard rail ends on the rail, and warns when the cart is near
+    // the soft limit. Drawn with ImGui over the scene, so call it while a frame is being built.
+    void draw_rail_limits(int framebuffer_width_pixels, int framebuffer_height_pixels,
+                          const Telemetry& current_telemetry) const {
+        if (framebuffer_width_pixels <= 0 || framebuffer_height_pixels <= 0) {
+            return;
+        }
+        const ImGuiViewport* viewport = ImGui::GetMainViewport();
+        const float aspect_ratio = static_cast<float>(framebuffer_width_pixels) /
+                                   static_cast<float>(framebuffer_height_pixels);
+        const glm::mat4 view_projection =
+            camera_.projection_matrix(aspect_ratio) * camera_.view_matrix();
+        ImDrawList* draw_list = ImGui::GetBackgroundDrawList();
+        const bool is_near_limit = is_near_soft_limit(current_telemetry.cart_position_meters);
+
+        struct Limit {
+            float position_meters;
+            ImU32 color;
+            const char* label;
+            float label_rise_pixels; // rail end labels sit above the soft limit labels
+        };
+        const ImU32 soft_color = is_near_limit ? kSoftLimitNearColor : kSoftLimitColor;
+        const std::array<Limit, 4> limits{{
+            {-static_cast<float>(kTargetLimitMeters), soft_color, "soft -0.378 m", 0.0F},
+            {static_cast<float>(kTargetLimitMeters), soft_color, "soft +0.378 m", 0.0F},
+            {-static_cast<float>(kRailHalfTravelMeters), kRailEndColor, "rail end -0.420 m", kRailEndLabelRisePixels},
+            {static_cast<float>(kRailHalfTravelMeters), kRailEndColor, "rail end +0.420 m", kRailEndLabelRisePixels},
+        }};
+        for (const Limit& limit : limits) {
+            const std::optional<ImVec2> base_pixels = project_to_screen(
+                view_projection, glm::vec3(0.0F, 0.0F, limit.position_meters), viewport);
+            const std::optional<ImVec2> top_pixels = project_to_screen(
+                view_projection, glm::vec3(0.0F, kRailLimitMarkerHeightMeters, limit.position_meters),
+                viewport);
+            if (!base_pixels || !top_pixels) {
+                continue;
+            }
+            draw_list->AddLine(*base_pixels, *top_pixels, limit.color, kRailLimitLineWidthPixels);
+            draw_list->AddText(ImVec2{top_pixels->x + kRailLimitLabelOffsetPixels,
+                                      top_pixels->y - kRailLimitLabelOffsetPixels - limit.label_rise_pixels},
+                               limit.color, limit.label);
+        }
+
+        if (is_near_limit) {
+            std::array<char, kWarningBufferSize> text{};
+            std::snprintf(text.data(), text.size(), "CART NEAR RAIL LIMIT (x = %+.3f m)",
+                          current_telemetry.cart_position_meters);
+            const ImVec2 text_size = ImGui::CalcTextSize(text.data());
+            const ImVec2 label_position{
+                viewport->WorkPos.x + (viewport->WorkSize.x - text_size.x) * 0.5F,
+                viewport->WorkPos.y + kNearLimitLabelTopPixels};
+            ImGui::GetForegroundDrawList()->AddText(label_position, kRailEndColor, text.data());
+        }
+    }
+
   private:
     static constexpr float kRodUprightRotationDegrees = 180.0F;
     // Side-on default view so that +x of the rail (+Z in the scene) points to the right.
@@ -134,6 +193,30 @@ class DigitalTwin {
     static constexpr float kCameraDistanceMeters = 1.6F;
     static constexpr float kCameraYawRadians = 2.62F; // about 150 degrees
     static constexpr float kCameraPitchRadians = 0.26F; // about 15 degrees
+
+    static constexpr float kRailLimitMarkerHeightMeters = 0.12F;
+    static constexpr float kRailLimitLineWidthPixels = 2.0F;
+    static constexpr float kRailLimitLabelOffsetPixels = 4.0F;
+    static constexpr float kRailEndLabelRisePixels = 16.0F;
+    static constexpr float kNearLimitLabelTopPixels = 64.0F;
+    static constexpr std::size_t kWarningBufferSize = 64;
+    static constexpr ImU32 kSoftLimitColor = IM_COL32(255, 190, 40, 200);
+    static constexpr ImU32 kSoftLimitNearColor = IM_COL32(255, 120, 20, 255);
+    static constexpr ImU32 kRailEndColor = IM_COL32(255, 70, 60, 220);
+
+    // Screen position in pixels of a scene point, or nullopt when it is behind the camera.
+    static std::optional<ImVec2> project_to_screen(const glm::mat4& view_projection,
+                                                   const glm::vec3& point_meters,
+                                                   const ImGuiViewport* viewport) {
+        const glm::vec4 clip = view_projection * glm::vec4(point_meters, 1.0F);
+        if (clip.w <= 0.0F) {
+            return std::nullopt;
+        }
+        const float ndc_x = clip.x / clip.w;
+        const float ndc_y = clip.y / clip.w;
+        return ImVec2{viewport->Pos.x + (ndc_x * 0.5F + 0.5F) * viewport->Size.x,
+                      viewport->Pos.y + (0.5F - ndc_y * 0.5F) * viewport->Size.y};
+    }
 
     Shader shader_;
     OrbitCamera camera_;

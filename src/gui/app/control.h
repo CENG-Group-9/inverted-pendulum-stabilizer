@@ -5,9 +5,11 @@
 
 #include <imgui.h>
 
+#include "cart_control_panel.h"
 #include "connection_panel.h"
 #include "core/pendulum_link.h"
 #include "core/protocol.h"
+#include "core/session_recorder.h"
 #include "telemetry_view.h"
 
 namespace pendulum::gui {
@@ -63,25 +65,41 @@ namespace pendulum::gui {
 class ControlWindow {
   public:
     // are_commands_suppressed drops this frame's button presses, e.g. when Space was an e-stop.
-    void show(PendulumLink& link, TelemetryView& telemetry_view, double now_seconds,
-              bool are_commands_suppressed, bool* is_open = nullptr) {
+    // is_window_focused: the arrow keys only drive the cart while the main window has the focus.
+    void show(PendulumLink& link, TelemetryView& telemetry_view, const SessionRecorder& recorder,
+              double now_seconds, bool are_commands_suppressed, bool is_window_focused,
+              bool* is_open = nullptr) {
         if (!link.is_connected()) {
             requested_controller_.reset();
         }
 
         ImGui::Begin("Control", is_open);
         ImGui::SeparatorText("Connection");
-        connection_panel_.draw(link, telemetry_view, now_seconds);
+        connection_panel_.draw(link, telemetry_view, recorder, now_seconds,
+                               cart_control_panel_.controller());
 
         ImGui::SeparatorText("Controller");
         draw_controller_selection(link, are_commands_suppressed);
 
         ImGui::SeparatorText("Mode");
-        draw_mode_buttons(link, are_commands_suppressed);
+        draw_mode_buttons(link, now_seconds, are_commands_suppressed);
+
+        cart_control_panel_.draw(link, are_commands_suppressed, is_window_focused);
 
         ImGui::SeparatorText("Last command");
         draw_last_command_result(link);
         ImGui::End();
+
+        // Also runs while the window is collapsed: held arrow keys must keep or stop the drive.
+        cart_control_panel_.update(link, now_seconds, are_commands_suppressed, is_window_focused);
+    }
+
+    // Developer flag --simulate: the simulator was connected at startup, not by the Connect button.
+    void adopt_simulation_connection() { connection_panel_.adopt_simulation_connection(); }
+
+    // Reconnects a dropped real port; call once per frame before polling the link.
+    void update_connection(PendulumLink& link, TelemetryView& telemetry_view, double now_seconds) {
+        connection_panel_.update(link, telemetry_view, now_seconds);
     }
 
   private:
@@ -89,16 +107,27 @@ class ControlWindow {
         ImGui::BeginDisabled(link.command_block_reason(CommandKind::SetController).has_value());
         for (const ControllerKind controller :
              {ControllerKind::Lqr, ControllerKind::Rl, ControllerKind::Manual}) {
-            const bool is_requested = requested_controller_ == controller;
+            // Shows the pending request, else what the device confirmed
+            const std::optional<ControllerKind> shown_controller =
+                requested_controller_ ? requested_controller_ : link.confirmed_controller();
+            const bool is_selected = shown_controller == controller;
             const std::string label{controller_label(controller)};
-            if (ImGui::RadioButton(label.c_str(), is_requested) && !are_commands_suppressed) {
+            if (ImGui::RadioButton(label.c_str(), is_selected) && !are_commands_suppressed) {
                 if (link.send_set_controller(controller)) {
                     requested_controller_ = controller;
+                    connection_panel_.remember_controller(controller);
                 }
             }
         }
         ImGui::EndDisabled();
         draw_block_reason(link, CommandKind::SetController);
+
+        // Only a hint: nothing is sent until the operator picks a controller.
+        if (const std::optional<ControllerKind>& last_controller =
+                connection_panel_.settings().last_controller) {
+            ImGui::TextDisabled("Last used: %s (not sent, pick it to confirm)",
+                                std::string{controller_label(*last_controller)}.c_str());
+        }
 
         ImGui::Text("Requested: %s", requested_controller_
                                          ? std::string{controller_label(*requested_controller_)}.c_str()
@@ -108,12 +137,14 @@ class ControlWindow {
                     confirmed ? std::string{controller_label(*confirmed)}.c_str() : "none");
     }
 
-    static void draw_mode_buttons(PendulumLink& link, bool are_commands_suppressed) {
-        draw_mode_button(link, CommandKind::Idle, "Idle", are_commands_suppressed);
+    void draw_mode_buttons(PendulumLink& link, double now_seconds, bool are_commands_suppressed) {
+        draw_mode_button(link, CommandKind::Idle, "Idle", now_seconds, are_commands_suppressed);
         ImGui::SameLine();
-        draw_mode_button(link, CommandKind::SwingUp, "Swing-up", are_commands_suppressed);
+        draw_mode_button(link, CommandKind::SwingUp, "Swing-up", now_seconds,
+                         are_commands_suppressed);
         ImGui::SameLine();
-        draw_mode_button(link, CommandKind::HoldUpright, "Hold upright", are_commands_suppressed);
+        draw_mode_button(link, CommandKind::HoldUpright, "Hold upright", now_seconds,
+                         are_commands_suppressed);
         draw_block_reason(link, CommandKind::SwingUp);
 
         const std::optional<PendulumMode>& mode = link.mode();
@@ -122,11 +153,18 @@ class ControlWindow {
                     is_mode_current ? std::string{mode_label(*mode)}.c_str() : "unknown");
     }
 
-    static void draw_mode_button(PendulumLink& link, CommandKind kind, const char* label,
-                                 bool are_commands_suppressed) {
+    void draw_mode_button(PendulumLink& link, CommandKind kind, const char* label,
+                          double now_seconds, bool are_commands_suppressed) {
         ImGui::BeginDisabled(link.command_block_reason(kind).has_value());
         if (ImGui::Button(label) && !are_commands_suppressed) {
-            [[maybe_unused]] const std::optional<int> command_id = link.send(kind);
+            if (link.send(kind)) {
+                // Leaving idle ends a running drive; idle itself just releases the inputs.
+                if (kind == CommandKind::Idle) {
+                    cart_control_panel_.controller().release_inputs(link);
+                } else {
+                    cart_control_panel_.controller().on_mode_command_sent(link, now_seconds);
+                }
+            }
         }
         ImGui::EndDisabled();
     }
@@ -163,6 +201,7 @@ class ControlWindow {
     }
 
     ConnectionPanel connection_panel_;
+    CartControlPanel cart_control_panel_;
     std::optional<ControllerKind> requested_controller_;
 };
 } // namespace pendulum::gui

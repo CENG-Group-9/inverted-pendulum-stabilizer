@@ -10,12 +10,10 @@ namespace pendulum::gui {
 // Always-visible emergency stop: a fixed overlay that cannot be docked, moved or closed.
 class EmergencyStopOverlay {
   public:
-    // Sends the stop at once, never behind a confirmation; does nothing when not connected.
+    // Sends the stop at once, never behind a confirmation. When not connected it is latched and
+    // sent on the next connection.
     // The link resends it until acked and keeps the outcome, even after the link drops.
     static void trigger(PendulumLink& link) {
-        if (!link.is_connected()) {
-            return;
-        }
         [[maybe_unused]] const auto command_id = link.emergency_stop();
     }
 
@@ -33,7 +31,6 @@ class EmergencyStopOverlay {
         ImGui::Begin("##emergency_stop_overlay", nullptr, kOverlayFlags);
         ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow()); // never covered by others
 
-        ImGui::BeginDisabled(!link.is_connected());
         ImGui::PushStyleColor(ImGuiCol_Button, ImVec4{0.75F, 0.05F, 0.05F, 1.0F});
         ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4{0.90F, 0.10F, 0.10F, 1.0F});
         ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4{1.00F, 0.25F, 0.25F, 1.0F});
@@ -41,13 +38,13 @@ class EmergencyStopOverlay {
             trigger(link);
         }
         ImGui::PopStyleColor(3);
-        ImGui::EndDisabled();
 
         const std::string status_text = status_message(link);
         const EmergencyStopStatus status = link.emergency_stop_status();
         const bool is_failure = status == EmergencyStopStatus::Rejected ||
                                 status == EmergencyStopStatus::GaveUp ||
-                                status == EmergencyStopStatus::WriteFailed;
+                                status == EmergencyStopStatus::WriteFailed ||
+                                status == EmergencyStopStatus::NotConnected;
         if (is_failure) {
             ImGui::TextColored(ImVec4{1.0F, 0.3F, 0.3F, 1.0F}, "%s", status_text.c_str());
         } else {
@@ -73,11 +70,13 @@ class EmergencyStopOverlay {
             return "STOP NOT CONFIRMED: no ack after all attempts";
         case EmergencyStopStatus::WriteFailed:
             return "STOP NOT SENT: the port write failed";
+        case EmergencyStopStatus::NotConnected:
+            return "STOP NOT SENT: not connected. It is sent when you connect again";
         case EmergencyStopStatus::None:
             break;
         }
         if (!link.is_connected()) {
-            return "Unavailable: not connected to the device";
+            return "Not connected. Pressing the button latches a stop for the next connection";
         }
         return "Ready. Press the button or Space";
     }

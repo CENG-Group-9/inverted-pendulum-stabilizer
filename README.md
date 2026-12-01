@@ -47,6 +47,15 @@ Without presets: `cmake -S . -B build && cmake --build build`.
 Only the core library and its tests, without GLFW/assimp/libserialport:
 `cmake -S . -B build/core-only -G Ninja -DPENDULUM_BUILD_APP=OFF && cmake --build build/core-only && ctest --test-dir build/core-only`.
 
+Recording and replay: the "Recording" window writes the live link to `recordings/pendulum_YYYYMMDD_HHMMSS.csv` (working directory, git-ignored) and replays a file into the plots and the twin; replay is only available while no link is connected, so it never touches a device.
+CSV: line 1 `#pendulum_recording,version=1`, line 2 the column names, then one row per record with a `kind` column (`telemetry`, `command`, `ack`, `mode`, `fault`); load it with `pandas.read_csv(path, comment="#")` or open it in Excel. Layout details: `src/gui/core/recording_format.h`.
+The "Comparison" window lists runs (swing-up/stabilize phases) of the live session or the replayed file with swing-up time, settle time, angle RMS, rail use and how each ended, per controller, and exports them as `recordings/comparison_*.csv`.
+Cart control: the "Control" window has a target slider (+-0.378 m, Center) and, in idle, hold Left / Right (arrow keys while the window has focus and no text field is active, or the on-screen arrows) to drive the cart at 0.1/0.2/0.3 m/s with the mobile app's end fade; in hold upright the same keys move the target. Releasing sends `drive 0` and the device's dead-man stops the cart. Space stays the emergency stop. The 3D twin and the cart position plot mark the soft limit (+-0.378 m) and the rail ends (+-0.42 m).
+Reconnect: the last port and controller are remembered in `pendulum_gui_settings.txt` (working directory) and only pre-select or hint, nothing is sent on startup. A real port that drops by itself is retried every second ("Reconnecting...", Cancel to stop); nothing is resent after it comes back, so confirm the controller again. The simulator never reconnects.
+Safety: an emergency stop stays latched across a dropped cable and reconnects until the device acknowledges Idle; a dropped link with an unconfirmed or unreleased stop is not reopened automatically, and an unconfirmed stop is sent again when you reconnect. Recordings carry `source=simulation|serial:<port>` in the header (simulator files are named `sim_*.csv`); the live comparison log restarts when the source changes.
+Dev flags (visual checks): `pendulum-gui --simulate [--sim-script swing_up] --screenshot out.png [--frames 900]` connects only the built-in simulator, optionally starts a swing-up, renders offscreen and writes a PNG. The window layout is saved to the git-ignored `imgui.ini`; a first launch starts from `imgui_default.ini`.
+Plots: Pause freezes the view (data keeps being collected), the window is 5/10/20 s, and "Save plot data" writes the visible window to `recordings/plot_YYYYMMDD_HHMMSS.csv`.
+
 ### Models
 ```bash
 conda env create -f src/models/environment.yml
