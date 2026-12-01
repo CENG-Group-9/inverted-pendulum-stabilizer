@@ -15,14 +15,18 @@ from __future__ import annotations
 
 import argparse
 import math
+import os
 import time
 import tkinter as tk
 from enum import Enum
 from pathlib import Path
 from typing import Any, Callable, Protocol
 
-import mujoco
-import numpy as np
+# Load PyTorch before MuJoCo/Tkinter OpenGL context initialization to avoid Windows DLL conflicts.
+os.environ.setdefault("KMP_DUPLICATE_LIB_OK", "TRUE")
+import torch  # noqa: E402, F401
+import mujoco  # noqa: E402
+import numpy as np  # noqa: E402
 
 from lqr.lqr import LqrSwingUpController
 from simulation import params
@@ -576,8 +580,8 @@ def parse_arguments() -> argparse.Namespace:
     parser.add_argument(
         "--rl-algorithm",
         choices=("ppo", "sac"),
-        default="ppo",
-        help="algorithm used when loading default RL weights (default: ppo)",
+        default="sac",
+        help="algorithm used when loading default RL weights (default: sac)",
     )
     parser.add_argument(
         "--model-path",
