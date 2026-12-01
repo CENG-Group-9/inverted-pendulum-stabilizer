@@ -27,3 +27,39 @@ jobs:
       - name: Unit tests
         working-directory: src/gui
         run: ctest --preset debug
+
+  build-windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v7
+
+      - name: Install MSYS2 and Dependencies
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: true
+          install: >-
+            mingw-w64-x86_64-gcc
+            mingw-w64-x86_64-cmake
+            mingw-w64-x86_64-ninja
+            mingw-w64-x86_64-pkgconf
+            mingw-w64-x86_64-glfw
+            mingw-w64-x86_64-assimp
+            mingw-w64-x86_64-libserialport
+
+      - name: Configure
+        working-directory: src/gui
+        run: cmake --preset debug
+
+      - name: Build
+        working-directory: src/gui
+        run: cmake --build --preset debug --parallel
+
+      - name: Unit tests
+        working-directory: src/gui
+        run: ctest --preset debug
