@@ -7,11 +7,18 @@ Conventions
   middle of the track.
 * The pole is a hinge on the cart. An angle of 0 rad points the pole straight
   up, an angle of pi rad lets it hang straight down.
-* The action is a normalized force command in ``[-1, 1]``; 1.0 pushes the cart
-  along +x with ``MAX_FORCE_NEWTONS``.
+* The action is a normalized force command in ``[-1, 1]``; 1.0 requests
+  ``MAX_FORCE_NEWTONS``, the motor stall force. It passes a PWM dead zone and a
+  latency queue before it reaches the motor.
+* With ``motor_speed_limit`` the applied force is also limited by the linear
+  torque-speed curve of the DC motor at the current cart velocity.
+* With ``sensor_model`` the observation comes from quantized encoder counts and
+  filtered finite-difference velocities, as the microcontroller would see them.
 * The observation is
   ``[cart_position / travel_limit, cos(angle), sin(angle), cart_velocity,
-  pole_angular_velocity]``.
+  pole_angular_velocity, previous_action]``.
+* With ``randomize_physics`` every reset draws masses, friction, motor, latency
+  and sensor errors from the ranges in ``params``.
 
 This module owns the physics only. A controller reads :meth:`CartPoleEnv.state`
 and feeds a force command back into :meth:`CartPoleEnv.step`, so the same
@@ -31,7 +38,7 @@ Run from ``src/models`` so that ``simulation`` can be imported:
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 import gymnasium as gym
@@ -57,18 +64,43 @@ def wrap_angle_radians(angle_radians: float) -> float:
     return (angle_radians + math.pi) % (2 * math.pi) - math.pi
 
 
+def motor_limited_force_newtons(
+    requested_force_newtons: float,
+    cart_velocity_meters_per_second: float,
+    stall_force_newtons: float = params.MOTOR_STALL_FORCE_NEWTONS,
+    no_load_speed_meters_per_second: float = (
+        params.MOTOR_NO_LOAD_CART_SPEED_METERS_PER_SECOND
+    ),
+) -> float:
+    """Limit a requested force by the DC-motor torque-speed curve."""
+    speed_fraction = cart_velocity_meters_per_second / no_load_speed_meters_per_second
+    lowest_force_newtons = -stall_force_newtons * (1.0 + speed_fraction)
+    highest_force_newtons = stall_force_newtons * (1.0 - speed_fraction)
+    return min(max(requested_force_newtons, lowest_force_newtons), highest_force_newtons)
+
+
 def build_model_xml() -> str:
     """Return the MuJoCo XML description of the rig."""
     cart_half_width = params.CART_WIDTH_METERS / 2
     cart_half_depth = params.CART_DEPTH_METERS / 2
     cart_half_height = params.CART_HEIGHT_METERS / 2
     travel_limit = params.CART_CENTER_TRAVEL_LIMIT_METERS
+    cart_mass = params.CART_MASS_KILOGRAMS
+    cart_inertia = (
+        cart_mass / 12 * (params.CART_DEPTH_METERS**2 + params.CART_HEIGHT_METERS**2),
+        cart_mass / 12 * (params.CART_WIDTH_METERS**2 + params.CART_HEIGHT_METERS**2),
+        cart_mass / 12 * (params.CART_WIDTH_METERS**2 + params.CART_DEPTH_METERS**2),
+    )
+    pole = params.POLE_ASSEMBLY
+    pole_inertia = pole.inertia_about_center_of_mass_kilogram_square_meters
+    hub_half_width = params.POLE_HUB_WIDTH_METERS / 2
+    hub_half_height = params.POLE_HUB_HEIGHT_METERS / 2
     return f"""<mujoco model="cart_pole">
   <option timestep="{params.PHYSICS_TIMESTEP_SECONDS}"
           gravity="0 0 -{params.GRAVITY_METERS_PER_SECOND_SQUARED}"
           integrator="RK4"/>
-  <!-- Inertia follows from the geometry and the mass of every geom. -->
-  <compiler inertiafromgeom="true"/>
+  <!-- Both moving bodies carry an explicit inertial; geoms are only visuals. -->
+  <compiler inertiafromgeom="auto"/>
   <!-- No contacts: the pole never touches the cart or a table in this model. -->
   <default>
     <geom contype="0" conaffinity="0"/>
@@ -88,22 +120,37 @@ def build_model_xml() -> str:
     <body name="cart">
       <!-- The joint limit is a backstop; the episode ends at the same place. -->
       <joint name="cart_slide" type="slide" axis="1 0 0" limited="true"
-             range="{-travel_limit} {travel_limit}" solreflimit="0.005 1"/>
+             range="{-travel_limit} {travel_limit}" solreflimit="0.005 1"
+             armature="{params.DRIVE_REFLECTED_MASS_KILOGRAMS}"/>
+      <inertial pos="0 0 0" mass="{cart_mass}"
+                diaginertia="{cart_inertia[0]} {cart_inertia[1]} {cart_inertia[2]}"/>
       <geom name="cart_body" type="box"
             size="{cart_half_width} {cart_half_depth} {cart_half_height}"
-            mass="{params.CART_MASS_KILOGRAMS}" rgba="0.24 0.55 0.85 1"/>
+            rgba="0.24 0.55 0.85 1"/>
       <body name="pole">
         <!-- Positive angles rotate the pole towards +x. No angle limit. -->
         <joint name="pole_hinge" type="hinge" axis="0 1 0"/>
+        <!-- Planar dynamics only use the inertia about the y axis (middle value). -->
+        <inertial pos="0 0 {pole.center_of_mass_from_pivot_meters}"
+                  mass="{pole.mass_kilograms}"
+                  diaginertia="{pole_inertia} {pole_inertia}
+                               {params.POLE_AXIAL_INERTIA_KILOGRAM_SQUARE_METERS}"/>
+        <geom name="pole_hub" type="box"
+              size="{hub_half_width} {hub_half_width} {hub_half_height}"
+              pos="0 0 {params.POLE_HUB_CENTER_HEIGHT_METERS}"
+              rgba="0.70 0.72 0.76 1"/>
         <geom name="pole_rod" type="cylinder"
-              fromto="0 0 0 0 0 {params.POLE_LENGTH_METERS}"
-              size="{params.POLE_RADIUS_METERS}"
-              mass="{params.POLE_MASS_KILOGRAMS}" rgba="0.95 0.76 0.30 1"/>
+              fromto="0 0 {params.POLE_ROD_START_HEIGHT_METERS} 0 0 {pole.tip_height_meters}"
+              size="{params.POLE_RADIUS_METERS}" rgba="0.95 0.76 0.30 1"/>
+        <geom name="pole_tip_disk" type="cylinder"
+              size="{params.POLE_TIP_DISK_RADIUS_METERS}
+                    {params.POLE_TIP_DISK_THICKNESS_METERS / 2}"
+              pos="0 0 {pole.tip_height_meters}" rgba="0.80 0.60 0.20 1"/>
       </body>
     </body>
   </worldbody>
   <actuator>
-    <!-- Control 1.0 pushes along +x with MAX_FORCE_NEWTONS. -->
+    <!-- Control 1.0 pushes along +x with MAX_FORCE_NEWTONS (motor stall force). -->
     <motor joint="cart_slide" gear="{params.MAX_FORCE_NEWTONS}"
            ctrllimited="true" ctrlrange="-1 1"/>
   </actuator>
@@ -116,10 +163,19 @@ class CartPoleEnv(gym.Env):
 
     Args:
         randomize_friction: Draw a new friction configuration on every reset.
-        friction: Friction used when ``randomize_friction`` is false.
+        friction: Friction used when ``randomize_friction`` is false; replaces
+            the friction of ``physics``.
         terminate_on_pole_angle_radians: End the episode when the pole leaves
             this angle around upright. ``None`` never ends on the angle, which
             is what swing-up training needs.
+        motor_speed_limit: Limit the applied force by the motor torque-speed
+            curve at the current cart velocity. False is an ideal force source.
+        randomize_physics: Draw masses, friction, motor, latency and sensor
+            errors on every reset. Includes everything ``randomize_friction``
+            does.
+        sensor_model: Observe quantized, filtered measurements instead of the
+            true state.
+        physics: Parameters used when nothing is randomized.
     """
 
     metadata = {"render_modes": []}
@@ -127,8 +183,12 @@ class CartPoleEnv(gym.Env):
     def __init__(
         self,
         randomize_friction: bool = False,
-        friction: params.FrictionParameters = params.NOMINAL_FRICTION,
+        friction: params.FrictionParameters | None = None,
         terminate_on_pole_angle_radians: float | None = None,
+        motor_speed_limit: bool = True,
+        randomize_physics: bool = False,
+        sensor_model: bool = True,
+        physics: params.PhysicsParameters = params.NOMINAL_PHYSICS,
     ) -> None:
         self._physics_steps_per_action = self._checked_physics_steps_per_action()
         self._max_control_steps = round(
@@ -142,20 +202,37 @@ class CartPoleEnv(gym.Env):
         self._pole_angle_address = self._model.joint("pole_hinge").qposadr[0]
         self._cart_velocity_address = self._model.joint("cart_slide").dofadr[0]
         self._pole_velocity_address = self._model.joint("pole_hinge").dofadr[0]
+        self._cart_body_id = self._model.body("cart").id
+        self._pole_body_id = self._model.body("pole").id
+        self._rod_geom_id = self._model.geom("pole_rod").id
+        self._tip_disk_geom_id = self._model.geom("pole_tip_disk").id
+        self._compiled_cart_inertia = self._model.body_inertia[self._cart_body_id].copy()
+        self._tip_disk_color = self._model.geom_rgba[self._tip_disk_geom_id].copy()
 
         self._randomize_friction = randomize_friction
-        self._friction = friction
-        self._active_friction = friction
+        self._randomize_physics = randomize_physics
+        self._sensor_model = sensor_model
+        self._nominal_physics = (
+            physics if friction is None else replace(physics, friction=friction)
+        )
+        self._physics = self._nominal_physics
         self._terminate_on_pole_angle_radians = terminate_on_pole_angle_radians
+        self._motor_speed_limit = motor_speed_limit
         self._elapsed_control_steps = 0
 
-        self._apply_friction(friction)
+        self._command_queue: list[float] = []
+        self._previous_action = 0.0
+        self._measured_state = CartPoleState(0.0, 0.0, 0.0, 0.0)
+        self._previous_cart_counts = 0
+        self._previous_pole_counts = 0
+
+        self._apply_physics(self._nominal_physics)
 
         self.action_space = spaces.Box(
             low=-1.0, high=1.0, shape=(1,), dtype=np.float32
         )
         self.observation_space = spaces.Box(
-            low=-np.inf, high=np.inf, shape=(5,), dtype=np.float32
+            low=-np.inf, high=np.inf, shape=(6,), dtype=np.float32
         )
 
     @staticmethod
@@ -171,7 +248,7 @@ class CartPoleEnv(gym.Env):
         return round(physics_steps)
 
     def state(self) -> CartPoleState:
-        """Return the current physical state."""
+        """Return the current true physical state."""
         return CartPoleState(
             cart_position_meters=float(
                 self._data.qpos[self._cart_position_address]
@@ -185,10 +262,19 @@ class CartPoleEnv(gym.Env):
             ),
         )
 
+    def measured_state(self) -> CartPoleState:
+        """Return the state as the sensors report it."""
+        return self._measured_state
+
     @property
     def active_friction(self) -> params.FrictionParameters:
         """Friction configuration used by the current episode."""
-        return self._active_friction
+        return self._physics.friction
+
+    @property
+    def active_physics(self) -> params.PhysicsParameters:
+        """Physical parameters used by the current episode."""
+        return self._physics
 
     @property
     def model(self) -> mujoco.MjModel:
@@ -217,9 +303,7 @@ class CartPoleEnv(gym.Env):
         """
         super().reset(seed=seed)
         mujoco.mj_resetData(self._model, self._data)
-        self._apply_friction(
-            self._sample_friction() if self._randomize_friction else self._friction
-        )
+        self._apply_physics(self._sample_physics())
 
         options = {} if options is None else options
         unknown_options = set(options) - {"pole_angle_radians", "cart_position_meters"}
@@ -243,6 +327,9 @@ class CartPoleEnv(gym.Env):
         mujoco.mj_forward(self._model, self._data)
 
         self._elapsed_control_steps = 0
+        self._command_queue = [0.0] * self._physics.latency_control_periods
+        self._previous_action = 0.0
+        self._start_measurement()
         return self._observation(), {}
 
     def step(
@@ -256,16 +343,28 @@ class CartPoleEnv(gym.Env):
 
         Returns:
             Observation, reward, terminated, truncated and info. Info carries
-            the full state, whether the pole is upright and why the episode
-            ended.
+            the true and the measured state, the applied force, whether the
+            pole is upright and why the episode ended.
         """
         force_command = self._validated_force_command(action)
-        self._data.ctrl[0] = force_command
+        delayed_command = self._delayed_command(force_command)
+        requested_force_newtons = delayed_command * params.MAX_FORCE_NEWTONS
+        applied_force_newtons = requested_force_newtons
         for _ in range(self._physics_steps_per_action):
+            if self._motor_speed_limit:
+                applied_force_newtons = motor_limited_force_newtons(
+                    requested_force_newtons,
+                    float(self._data.qvel[self._cart_velocity_address]),
+                    self._physics.motor_stall_force_newtons,
+                    self._physics.motor_no_load_speed_meters_per_second,
+                )
+            self._data.ctrl[0] = applied_force_newtons / params.MAX_FORCE_NEWTONS
             mujoco.mj_step(self._model, self._data)
         self._elapsed_control_steps += 1
+        self._previous_action = force_command
 
         state = self.state()
+        self._update_measurement(state)
         is_upright = (
             abs(wrap_angle_radians(state.pole_angle_radians))
             <= params.UPRIGHT_ANGLE_TOLERANCE_RADIANS
@@ -277,17 +376,28 @@ class CartPoleEnv(gym.Env):
         if truncated:
             termination_reason = "time_limit"
 
-        reward = self._reward(state, force_command)
+        reward = self._reward(
+            state, applied_force_newtons / params.MAX_FORCE_NEWTONS
+        )
         info = {
+            "applied_force_newtons": applied_force_newtons,
             "state": state,
+            "measured_state": self._measured_state,
             "is_upright": is_upright,
             "termination_reason": termination_reason,
         }
         return self._observation(), reward, terminated, truncated, info
 
+    def _delayed_command(self, force_command: float) -> float:
+        """Pass a command through the PWM dead zone and the latency queue."""
+        if abs(force_command) < self._physics.dead_zone_duty:
+            force_command = 0.0
+        self._command_queue.append(force_command)
+        return self._command_queue.pop(0)
+
     def _observation(self) -> np.ndarray:
-        """Normalized observation of the current state."""
-        state = self.state()
+        """Normalized observation, from the sensors or from the true state."""
+        state = self._measured_state if self._sensor_model else self.state()
         return np.array(
             [
                 state.cart_position_meters / params.CART_CENTER_TRAVEL_LIMIT_METERS,
@@ -295,9 +405,89 @@ class CartPoleEnv(gym.Env):
                 math.sin(state.pole_angle_radians),
                 state.cart_velocity_meters_per_second,
                 state.pole_angular_velocity_radians_per_second,
+                self._previous_action,
             ],
             dtype=np.float32,
         )
+
+    def _start_measurement(self) -> None:
+        """Take the first sensor reading of an episode; velocities start at zero."""
+        state = self.state()
+        self._previous_cart_counts = self._cart_counts(state.cart_position_meters)
+        self._previous_pole_counts = self._pole_counts(state.pole_angle_radians, 0.0)
+        self._measured_state = CartPoleState(
+            cart_position_meters=(
+                self._previous_cart_counts * params.SENSOR_CART_POSITION_RESOLUTION_METERS
+            ),
+            pole_angle_radians=(
+                self._previous_pole_counts * params.SENSOR_POLE_ANGLE_RESOLUTION_RADIANS
+            ),
+            cart_velocity_meters_per_second=0.0,
+            pole_angular_velocity_radians_per_second=0.0,
+        )
+
+    def _update_measurement(self, state: CartPoleState) -> None:
+        """Read the encoders and filter the finite-difference velocities."""
+        control_period_seconds = 1.0 / params.CONTROL_FREQUENCY_HERTZ
+        angle_noise_radians = 0.0
+        if self._physics.extra_angle_noise_radians > 0.0:
+            angle_noise_radians = float(
+                self.np_random.normal(0.0, self._physics.extra_angle_noise_radians)
+            )
+        cart_counts = self._cart_counts(state.cart_position_meters)
+        pole_counts = self._pole_counts(state.pole_angle_radians, angle_noise_radians)
+        cart_resolution = params.SENSOR_CART_POSITION_RESOLUTION_METERS
+        pole_resolution = params.SENSOR_POLE_ANGLE_RESOLUTION_RADIANS
+        raw_cart_velocity = (
+            (cart_counts - self._previous_cart_counts)
+            * cart_resolution
+            / control_period_seconds
+        )
+        raw_pole_velocity = (
+            (pole_counts - self._previous_pole_counts)
+            * pole_resolution
+            / control_period_seconds
+        )
+        filter_time_constant_seconds = 1.0 / (
+            2 * math.pi * params.SENSOR_VELOCITY_FILTER_CUTOFF_HERTZ
+        )
+        smoothing = control_period_seconds / (
+            control_period_seconds + filter_time_constant_seconds
+        )
+        previous = self._measured_state
+        self._measured_state = CartPoleState(
+            cart_position_meters=cart_counts * cart_resolution,
+            pole_angle_radians=pole_counts * pole_resolution,
+            cart_velocity_meters_per_second=(
+                previous.cart_velocity_meters_per_second
+                + smoothing
+                * (raw_cart_velocity - previous.cart_velocity_meters_per_second)
+            ),
+            pole_angular_velocity_radians_per_second=(
+                previous.pole_angular_velocity_radians_per_second
+                + smoothing
+                * (
+                    raw_pole_velocity
+                    - previous.pole_angular_velocity_radians_per_second
+                )
+            ),
+        )
+        self._previous_cart_counts = cart_counts
+        self._previous_pole_counts = pole_counts
+
+    @staticmethod
+    def _cart_counts(cart_position_meters: float) -> int:
+        """Quantize the cart position to motor Hall encoder counts."""
+        return round(cart_position_meters / params.SENSOR_CART_POSITION_RESOLUTION_METERS)
+
+    def _pole_counts(self, pole_angle_radians: float, angle_noise_radians: float) -> int:
+        """Quantize the pole angle, with mounting offset and noise, to counts."""
+        shifted_angle_radians = (
+            pole_angle_radians
+            + self._physics.encoder_zero_offset_radians
+            + angle_noise_radians
+        )
+        return round(shifted_angle_radians / params.SENSOR_POLE_ANGLE_RESOLUTION_RADIANS)
 
     def _validated_force_command(self, action: np.ndarray | float) -> float:
         """Return the action as one force command in ``[-1, 1]``."""
@@ -348,6 +538,45 @@ class CartPoleEnv(gym.Env):
 
         return False, None
 
+    def _sample_physics(self) -> params.PhysicsParameters:
+        """Draw the physical parameters of the next episode."""
+        nominal = self._nominal_physics
+        if self._randomize_physics:
+            return params.PhysicsParameters(
+                cart_mass_kilograms=nominal.cart_mass_kilograms
+                * self._sample_range(params.CART_MASS_SCALE_RANGE),
+                drive_reflected_mass_kilograms=self._sample_range(
+                    params.DRIVE_REFLECTED_MASS_RANGE_KILOGRAMS
+                ),
+                motor_stall_force_newtons=nominal.motor_stall_force_newtons
+                * self._sample_range(params.MOTOR_STALL_FORCE_SCALE_RANGE),
+                motor_no_load_speed_meters_per_second=(
+                    nominal.motor_no_load_speed_meters_per_second
+                    * self._sample_range(params.MOTOR_NO_LOAD_SPEED_SCALE_RANGE)
+                ),
+                friction=self._sample_friction(),
+                tip_disk_mass_kilograms=self._sample_range(
+                    params.TIP_DISK_MASS_RANGE_KILOGRAMS
+                ),
+                rod_length_meters=nominal.rod_length_meters
+                + self._sample_range(params.ROD_LENGTH_OFFSET_RANGE_METERS),
+                hub_mass_kilograms=nominal.hub_mass_kilograms
+                * self._sample_range(params.HUB_MASS_SCALE_RANGE),
+                latency_control_periods=int(
+                    self.np_random.choice(params.LATENCY_CONTROL_PERIODS_CHOICES)
+                ),
+                extra_angle_noise_radians=(
+                    params.EXTRA_ANGLE_NOISE_STANDARD_DEVIATION_RADIANS
+                ),
+                encoder_zero_offset_radians=self._sample_range(
+                    params.ENCODER_ZERO_OFFSET_RANGE_RADIANS
+                ),
+                dead_zone_duty=self._sample_range(params.DEAD_ZONE_DUTY_RANGE),
+            )
+        if self._randomize_friction:
+            return replace(nominal, friction=self._sample_friction())
+        return nominal
+
     def _sample_friction(self) -> params.FrictionParameters:
         """Draw one friction configuration for the next episode."""
         return params.FrictionParameters(
@@ -361,14 +590,42 @@ class CartPoleEnv(gym.Env):
             pole_dry_newton_meters=self._sample_range(params.POLE_DRY_FRICTION_RANGE),
         )
 
-    def _sample_range(self, friction_range: params.FrictionRange) -> float:
-        """Draw one uniform value from a friction range."""
-        return float(
-            self.np_random.uniform(friction_range.lowest, friction_range.highest)
+    def _sample_range(self, uniform_range: params.UniformRange) -> float:
+        """Draw one uniform value from a range."""
+        return float(self.np_random.uniform(uniform_range.lowest, uniform_range.highest))
+
+    def _apply_physics(self, physics: params.PhysicsParameters) -> None:
+        """Write the physical parameters of one episode into the MuJoCo model."""
+        self._model.body_mass[self._cart_body_id] = physics.cart_mass_kilograms
+        self._model.body_inertia[self._cart_body_id] = (
+            self._compiled_cart_inertia
+            * physics.cart_mass_kilograms
+            / params.CART_MASS_KILOGRAMS
         )
 
-    def _apply_friction(self, friction: params.FrictionParameters) -> None:
-        """Write a friction configuration into the MuJoCo model."""
+        pole = params.pole_assembly(
+            rod_length_meters=physics.rod_length_meters,
+            hub_mass_kilograms=physics.hub_mass_kilograms,
+            tip_disk_mass_kilograms=physics.tip_disk_mass_kilograms,
+        )
+        self._model.body_mass[self._pole_body_id] = pole.mass_kilograms
+        self._model.body_ipos[self._pole_body_id] = (
+            0.0,
+            0.0,
+            pole.center_of_mass_from_pivot_meters,
+        )
+        pole_inertia = pole.inertia_about_center_of_mass_kilogram_square_meters
+        self._model.body_inertia[self._pole_body_id] = (
+            pole_inertia,
+            pole_inertia,
+            params.POLE_AXIAL_INERTIA_KILOGRAM_SQUARE_METERS,
+        )
+        self._update_pole_visuals(pole, physics.tip_disk_mass_kilograms)
+
+        self._model.dof_armature[self._cart_velocity_address] = (
+            physics.drive_reflected_mass_kilograms
+        )
+        friction = physics.friction
         self._model.dof_damping[self._cart_velocity_address] = (
             friction.cart_viscous_newton_seconds_per_meter
         )
@@ -381,4 +638,19 @@ class CartPoleEnv(gym.Env):
         self._model.dof_frictionloss[self._pole_velocity_address] = (
             friction.pole_dry_newton_meters
         )
-        self._active_friction = friction
+        # Refresh the derived constants that depend on mass and armature.
+        mujoco.mj_setConst(self._model, self._data)
+        self._physics = physics
+
+    def _update_pole_visuals(
+        self, pole: params.PoleAssembly, tip_disk_mass_kilograms: float
+    ) -> None:
+        """Move the drawn rod and tip disk to match the sampled pole."""
+        rod_start = params.POLE_ROD_START_HEIGHT_METERS
+        self._model.geom_size[self._rod_geom_id][1] = pole.rod_length_meters / 2
+        self._model.geom_pos[self._rod_geom_id][2] = rod_start + pole.rod_length_meters / 2
+        self._model.geom_pos[self._tip_disk_geom_id][2] = pole.tip_height_meters
+        # A removed disk is drawn fully transparent.
+        disk_alpha = 1.0 if tip_disk_mass_kilograms > 0.0 else 0.0
+        self._model.geom_rgba[self._tip_disk_geom_id] = self._tip_disk_color
+        self._model.geom_rgba[self._tip_disk_geom_id][3] = disk_alpha
