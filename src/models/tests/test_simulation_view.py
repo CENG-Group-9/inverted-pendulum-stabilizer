@@ -1,4 +1,4 @@
-"""Tests for the interactive simulation session and control buttons."""
+"""Tests for the simulation session and MuJoCo viewer key controls."""
 
 from __future__ import annotations
 
@@ -10,10 +10,14 @@ import pytest
 
 from simulation.env import CartPoleEnv, wrap_angle_radians
 from simulation.view import (
+    KEY_1,
+    KEY_2,
+    KEY_SPACE,
     ControlApproach,
     RlPolicyNotFoundError,
     SimulationSession,
-    SimulationWindow,
+    ViewerCommandQueue,
+    apply_viewer_commands,
     load_rl_policy,
 )
 
@@ -127,38 +131,35 @@ def test_missing_rl_weights_raises_explicit_error(tmp_path: Path) -> None:
     """Loading missing RL weights must raise RlPolicyNotFoundError."""
     missing_path = tmp_path / "missing_policy.zip"
     with pytest.raises(RlPolicyNotFoundError):
-        load_rl_policy(algorithm="ppo", model_path=missing_path)
+        load_rl_policy(algorithm="sac", model_path=missing_path)
 
 
-def test_window_buttons_control_simulation_lifecycle() -> None:
-    """SimulationWindow must expose LQR, RL, and STOP buttons wired to the session."""
+def test_viewer_key_callbacks_control_simulation_lifecycle() -> None:
+    """Keys 1, 2, and Space must start LQR, switch to RL, and STOP."""
     fake_policy = FakeRlPolicy(action_value=0.4)
     session = _create_session(fake_policy=fake_policy)
-    window = SimulationWindow(session=session, rl_algorithm="ppo")
+    command_queue = ViewerCommandQueue()
 
-    try:
-        assert window._lqr_button.cget("text") == "LQR"
-        assert window._rl_button.cget("text") == "RL"
-        assert window._stop_button.cget("text") == "STOP"
-        assert not session.is_running
+    assert not session.is_running
 
-        window._lqr_button.invoke()
-        assert session.is_running
-        assert session.active_approach == ControlApproach.LQR
-        for _step in range(25):
-            session.step_once()
-        assert session.state != session.initial_state
-
-        window._rl_button.invoke()
-        assert session.is_running
-        assert session.active_approach == ControlApproach.RL
-        assert session.state == session.initial_state
+    command_queue.on_key(KEY_1)
+    apply_viewer_commands(session, command_queue, rl_algorithm="sac")
+    assert session.is_running
+    assert session.active_approach == ControlApproach.LQR
+    for _step in range(25):
         session.step_once()
-        assert session.state != session.initial_state
+    assert session.state != session.initial_state
 
-        window._stop_button.invoke()
-        assert not session.is_running
-        assert session.active_approach is None
-        assert session.state == session.initial_state
-    finally:
-        window._on_close()
+    command_queue.on_key(KEY_2)
+    apply_viewer_commands(session, command_queue, rl_algorithm="sac")
+    assert session.is_running
+    assert session.active_approach == ControlApproach.RL
+    assert session.state == session.initial_state
+    session.step_once()
+    assert session.state != session.initial_state
+
+    command_queue.on_key(KEY_SPACE)
+    apply_viewer_commands(session, command_queue, rl_algorithm="sac")
+    assert not session.is_running
+    assert session.active_approach is None
+    assert session.state == session.initial_state

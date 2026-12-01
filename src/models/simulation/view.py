@@ -1,14 +1,17 @@
-"""Interactive simulation interface for the MuJoCo cart-pole environment.
+"""Interactive MuJoCo viewer for the cart-pole simulation.
 
 Run from ``src/models``::
 
     python -m simulation.view
     python -m simulation.view --random-friction
-    python -m simulation.view --rl-algorithm sac --model-path ../../models/weights/sac_final.zip
+    python -m simulation.view --rl-algorithm ppo --model-path ../../models/weights/ppo_final.zip
 
-The window opens frozen in the initial state. Use the ``LQR``, ``RL``, and
-``STOP`` buttons to start, switch between approaches from the initial state,
-or stop and return the rig to the initial state.
+The viewer opens frozen in the initial state.
+
+Keys:
+    1: start or switch to LQR (resets to initial state when switching)
+    2: start or switch to RL (resets to initial state when switching)
+    Space: STOP (freeze and return to initial state)
 """
 
 from __future__ import annotations
@@ -16,32 +19,31 @@ from __future__ import annotations
 import argparse
 import math
 import os
+import queue
 import time
-import tkinter as tk
 from enum import Enum
 from pathlib import Path
 from typing import Any, Callable, Protocol
 
-# Load PyTorch before MuJoCo/Tkinter OpenGL context initialization to avoid Windows DLL conflicts.
+# Load PyTorch before MuJoCo OpenGL initialization to avoid Windows DLL conflicts.
 os.environ.setdefault("KMP_DUPLICATE_LIB_OK", "TRUE")
 import torch  # noqa: E402, F401
 import mujoco  # noqa: E402
+import mujoco.viewer  # noqa: E402
 import numpy as np  # noqa: E402
 
-from lqr.lqr import LqrSwingUpController
-from simulation import params
-from simulation.env import CartPoleEnv, CartPoleState, wrap_angle_radians
+from lqr.lqr import LqrSwingUpController  # noqa: E402
+from simulation import params  # noqa: E402
+from simulation.env import CartPoleEnv, CartPoleState, wrap_angle_radians  # noqa: E402
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_WEIGHTS_DIRECTORY = REPOSITORY_ROOT / "models" / "weights"
 
-DEFAULT_CAMERA_AZIMUTH_DEGREES = 90.0
-DEFAULT_CAMERA_ELEVATION_DEGREES = -12.0
-DEFAULT_CAMERA_DISTANCE_METERS = 1.45
-DEFAULT_CAMERA_LOOKAT = (0.0, 0.0, 0.0)
+KEY_1 = 49
+KEY_2 = 50
+KEY_SPACE = 32
 
-FRAME_INTERVAL_MILLISECONDS = 16
-MAX_CONTROL_STEPS_PER_FRAME = 10
+STATUS_INTERVAL_SECONDS = 0.5
 
 
 class ControlApproach(str, Enum):
@@ -175,9 +177,13 @@ class SimulationSession:
     def phase_label(self) -> str:
         """Human-readable label describing the active controller phase."""
         if not self._is_running or self._active_approach is None:
-            return "Frozen"
+            return "Frozen (Initial State)"
         if self._active_approach == ControlApproach.LQR:
-            return "LQR (Balancing)" if self._lqr_controller.is_lqr_active else "LQR (Swing-Up)"
+            return (
+                "LQR (Balancing)"
+                if self._lqr_controller.is_lqr_active
+                else "LQR (Swing-Up)"
+            )
         return "RL"
 
     def reset_to_initial_state(self) -> None:
@@ -245,327 +251,101 @@ class SimulationSession:
         return None
 
 
-class SimulationWindow:
-    """Tkinter simulation window displaying the MuJoCo rig and control buttons."""
+class ViewerCommandQueue:
+    """Translates MuJoCo viewer key presses into thread-safe session commands."""
 
-    def __init__(self, session: SimulationSession, rl_algorithm: str) -> None:
-        self._session = session
-        self._rl_algorithm = rl_algorithm
-        self._control_period_seconds = 1.0 / params.CONTROL_FREQUENCY_HERTZ
-        self._accumulated_seconds = 0.0
-        self._last_tick_time = time.perf_counter()
-        self._after_identifier: str | None = None
-        self._drag_origin: tuple[int, int] | None = None
-        self._photo_image: tk.PhotoImage | None = None
+    def __init__(self) -> None:
+        self._commands: queue.Queue[str] = queue.Queue()
 
-        model = self._session.environment.model
-        render_width = min(640, int(model.vis.global_.offwidth))
-        render_height = min(480, int(model.vis.global_.offheight))
-        self._renderer = mujoco.Renderer(
-            model, height=render_height, width=render_width
-        )
-        self._camera = self._create_default_camera()
+    def on_key(self, keycode: int) -> None:
+        """Handle one key press from the MuJoCo viewer."""
+        if keycode == KEY_1:
+            self._commands.put("LQR")
+        elif keycode == KEY_2:
+            self._commands.put("RL")
+        elif keycode == KEY_SPACE:
+            self._commands.put("STOP")
 
-        self._root = tk.Tk()
-        self._root.title("Inverted Pendulum Simulation - Module 1")
-        self._root.resizable(False, False)
-        self._root.configure(bg="#1e222a")
-        self._root.protocol("WM_DELETE_WINDOW", self._on_close)
+    def drain(self) -> list[str]:
+        """Return all queued commands in arrival order."""
+        pending: list[str] = []
+        while True:
+            try:
+                pending.append(self._commands.get_nowait())
+            except queue.Empty:
+                return pending
 
-        self._build_ui(render_width, render_height)
-        self._refresh_button_styles()
-        self._render_frame()
-        self._update_telemetry()
 
-    @staticmethod
-    def _create_default_camera() -> mujoco.MjvCamera:
-        """Create a front-angled camera framing the full track and pole."""
-        camera = mujoco.MjvCamera()
-        mujoco.mjv_defaultCamera(camera)
-        camera.azimuth = DEFAULT_CAMERA_AZIMUTH_DEGREES
-        camera.elevation = DEFAULT_CAMERA_ELEVATION_DEGREES
-        camera.distance = DEFAULT_CAMERA_DISTANCE_METERS
-        camera.lookat[:] = DEFAULT_CAMERA_LOOKAT
-        return camera
+def apply_viewer_commands(
+    session: SimulationSession,
+    command_queue: ViewerCommandQueue,
+    rl_algorithm: str,
+) -> str | None:
+    """Apply any queued key commands to ``session`` and return status message."""
+    last_message: str | None = None
+    for command in command_queue.drain():
+        if command == "LQR":
+            session.select_approach(ControlApproach.LQR)
+            last_message = "Started LQR from initial state."
+            print(last_message)
+        elif command == "RL":
+            try:
+                session.select_approach(ControlApproach.RL)
+                last_message = f"Started RL ({rl_algorithm.upper()}) from initial state."
+                print(last_message)
+            except RlPolicyNotFoundError as error:
+                session.stop()
+                last_message = str(error)
+                print(last_message)
+        elif command == "STOP":
+            session.stop()
+            last_message = "Stopped and reset to frozen initial state."
+            print(last_message)
+    return last_message
 
-    def _build_ui(self, render_width: int, render_height: int) -> None:
-        """Construct the control buttons, 3D viewport, and telemetry readout."""
-        controls_frame = tk.Frame(self._root, bg="#1e222a", padx=12, pady=10)
-        controls_frame.pack(fill=tk.X)
 
-        button_font = ("Segoe UI", 11, "bold")
-        self._lqr_button = tk.Button(
-            controls_frame,
-            text="LQR",
-            width=12,
-            font=button_font,
-            relief=tk.FLAT,
-            cursor="hand2",
-            command=self._on_lqr_clicked,
-        )
-        self._lqr_button.pack(side=tk.LEFT, padx=(0, 8))
-
-        self._rl_button = tk.Button(
-            controls_frame,
-            text="RL",
-            width=12,
-            font=button_font,
-            relief=tk.FLAT,
-            cursor="hand2",
-            command=self._on_rl_clicked,
-        )
-        self._rl_button.pack(side=tk.LEFT, padx=(0, 8))
-
-        self._stop_button = tk.Button(
-            controls_frame,
-            text="STOP",
-            width=12,
-            font=button_font,
-            relief=tk.FLAT,
-            cursor="hand2",
-            bg="#b93838",
-            fg="#ffffff",
-            activebackground="#d14949",
-            activeforeground="#ffffff",
-            command=self._on_stop_clicked,
-        )
-        self._stop_button.pack(side=tk.LEFT)
-
-        self._status_label = tk.Label(
-            controls_frame,
-            text="",
-            font=("Segoe UI", 10, "bold"),
-            bg="#1e222a",
-            fg="#e5e9f0",
-            anchor="e",
-        )
-        self._status_label.pack(side=tk.RIGHT, fill=tk.X, expand=True)
-
-        viewport_frame = tk.Frame(
-            self._root, bg="#0f1115", bd=1, relief=tk.SUNKEN
-        )
-        viewport_frame.pack(padx=12, pady=(0, 8))
-
-        self._viewport_label = tk.Label(
-            viewport_frame,
-            width=render_width,
-            height=render_height,
-            bg="#0f1115",
-        )
-        self._viewport_label.pack()
-        self._viewport_label.bind("<ButtonPress-1>", self._on_mouse_press)
-        self._viewport_label.bind("<B1-Motion>", self._on_mouse_drag)
-        self._viewport_label.bind("<ButtonRelease-1>", self._on_mouse_release)
-        self._viewport_label.bind("<Double-Button-1>", self._on_reset_camera)
-        self._viewport_label.bind("<MouseWheel>", self._on_mouse_wheel)
-
-        footer_frame = tk.Frame(self._root, bg="#1e222a", padx=12, pady=8)
-        footer_frame.pack(fill=tk.X)
-
-        self._telemetry_label = tk.Label(
-            footer_frame,
-            text="",
-            font=("Consolas", 10),
-            bg="#1e222a",
-            fg="#c8d0dc",
-            anchor="w",
-        )
-        self._telemetry_label.pack(fill=tk.X)
-
-        self._message_label = tk.Label(
-            footer_frame,
-            text="Drag viewport to orbit, scroll to zoom, double-click to reset view.",
-            font=("Segoe UI", 9),
-            bg="#1e222a",
-            fg="#8c96a8",
-            anchor="w",
-        )
-        self._message_label.pack(fill=tk.X, pady=(4, 0))
-
-    def _set_message(self, message: str, is_error: bool = False) -> None:
-        """Display an informational or error message in the footer."""
-        color = "#ff7b7b" if is_error else "#8c96a8"
-        self._message_label.configure(text=message, fg=color)
-
-    def _on_lqr_clicked(self) -> None:
-        """Start or switch to LQR control from the initial state."""
-        self._session.select_approach(ControlApproach.LQR)
-        self._accumulated_seconds = 0.0
-        self._last_tick_time = time.perf_counter()
-        self._set_message("Running LQR swing-up and stabilization from initial state.")
-        self._refresh_button_styles()
-        self._render_frame()
-        self._update_telemetry()
-
-    def _on_rl_clicked(self) -> None:
-        """Start or switch to RL control from the initial state."""
-        try:
-            self._session.select_approach(ControlApproach.RL)
-        except RlPolicyNotFoundError as error:
-            self._session.stop()
-            self._refresh_button_styles()
-            self._render_frame()
-            self._update_telemetry()
-            self._set_message(str(error), is_error=True)
-            print(error)
-            return
-
-        self._accumulated_seconds = 0.0
-        self._last_tick_time = time.perf_counter()
-        self._set_message(
-            f"Running RL ({self._rl_algorithm.upper()}) policy from initial state."
-        )
-        self._refresh_button_styles()
-        self._render_frame()
-        self._update_telemetry()
-
-    def _on_stop_clicked(self) -> None:
-        """Stop simulation and return the system to the frozen initial state."""
-        self._session.stop()
-        self._accumulated_seconds = 0.0
-        self._set_message("Stopped and reset to frozen initial state.")
-        self._refresh_button_styles()
-        self._render_frame()
-        self._update_telemetry()
-
-    def _on_mouse_press(self, event: tk.Event[tk.Misc]) -> None:
-        self._drag_origin = (event.x, event.y)
-
-    def _on_mouse_drag(self, event: tk.Event[tk.Misc]) -> None:
-        if self._drag_origin is None:
-            return
-        delta_x = event.x - self._drag_origin[0]
-        delta_y = event.y - self._drag_origin[1]
-        self._drag_origin = (event.x, event.y)
-
-        self._camera.azimuth -= delta_x * 0.35
-        self._camera.elevation = max(
-            -89.0, min(89.0, self._camera.elevation - delta_y * 0.35)
-        )
-        if not self._session.is_running:
-            self._render_frame()
-
-    def _on_mouse_release(self, _event: tk.Event[tk.Misc]) -> None:
-        self._drag_origin = None
-
-    def _on_reset_camera(self, _event: tk.Event[tk.Misc]) -> None:
-        self._camera = self._create_default_camera()
-        if not self._session.is_running:
-            self._render_frame()
-
-    def _on_mouse_wheel(self, event: tk.Event[tk.Misc]) -> None:
-        zoom_factor = 0.9 if event.delta > 0 else 1.1
-        self._camera.distance = max(
-            0.4, min(5.0, float(self._camera.distance) * zoom_factor)
-        )
-        if not self._session.is_running:
-            self._render_frame()
-
-    def _refresh_button_styles(self) -> None:
-        """Highlight the active control approach and update status text."""
-        active = self._session.active_approach
-        lqr_active = self._session.is_running and active == ControlApproach.LQR
-        rl_active = self._session.is_running and active == ControlApproach.RL
-
-        self._lqr_button.configure(
-            bg="#2e8b57" if lqr_active else "#343b48",
-            fg="#ffffff",
-            activebackground="#3aa368" if lqr_active else "#454e5e",
-            activeforeground="#ffffff",
-        )
-        self._rl_button.configure(
-            bg="#2b6cb0" if rl_active else "#343b48",
-            fg="#ffffff",
-            activebackground="#3582d4" if rl_active else "#454e5e",
-            activeforeground="#ffffff",
-        )
-
-        if not self._session.is_running:
-            self._status_label.configure(
-                text="State: FROZEN (Initial State)", fg="#f0c674"
+def update_viewer_overlay(
+    viewer: mujoco.viewer.Handle,
+    session: SimulationSession,
+    status_message: str,
+) -> None:
+    """Display the current controller state, key hints, and telemetry on the viewer."""
+    state = session.state
+    angle_degrees = math.degrees(wrap_angle_radians(state.pole_angle_radians))
+    viewer.set_texts(
+        [
+            (
+                mujoco.mjtFontScale.mjFONTSCALE_150,
+                mujoco.mjtGridPos.mjGRID_TOPLEFT,
+                "Mode\nControls\nStatus\nPosition / Angle",
+                (
+                    f"{session.phase_label}\n"
+                    "[1] LQR   [2] RL   [Space] STOP\n"
+                    f"{status_message}\n"
+                    f"x={state.cart_position_meters:+.3f} m   "
+                    f"angle={angle_degrees:+6.1f} deg"
+                ),
             )
-        else:
-            self._status_label.configure(
-                text=f"State: ACTIVE  |  {self._session.phase_label}",
-                fg="#8fd89e",
-            )
+        ]
+    )
 
-    def _render_frame(self) -> None:
-        """Render the current MuJoCo scene into the Tkinter viewport."""
-        self._renderer.update_scene(
-            self._session.environment.data, camera=self._camera
-        )
-        pixels = self._renderer.render()
-        ppm_header = f"P6 {pixels.shape[1]} {pixels.shape[0]} 255\n".encode("ascii")
-        self._photo_image = tk.PhotoImage(
-            data=ppm_header + pixels.tobytes(), format="PPM"
-        )
-        self._viewport_label.configure(image=self._photo_image)
 
-    def _update_telemetry(self) -> None:
-        """Update the live state readout label."""
-        state = self._session.state
-        angle_degrees = math.degrees(wrap_angle_radians(state.pole_angle_radians))
-        self._telemetry_label.configure(
-            text=(
-                f"x={state.cart_position_meters:+.3f} m   "
-                f"angle={angle_degrees:+6.1f} deg   "
-                f"x_dot={state.cart_velocity_meters_per_second:+.2f} m/s   "
-                f"angle_dot={state.pole_angular_velocity_radians_per_second:+.2f} rad/s"
-            )
-        )
-
-    def _on_tick(self) -> None:
-        """Step physics in real time when active and redraw the viewport."""
-        now = time.perf_counter()
-        elapsed_seconds = min(now - self._last_tick_time, 0.1)
-        self._last_tick_time = now
-
-        if self._session.is_running:
-            self._accumulated_seconds += elapsed_seconds
-            steps_executed = 0
-            while (
-                self._accumulated_seconds >= self._control_period_seconds
-                and steps_executed < MAX_CONTROL_STEPS_PER_FRAME
-            ):
-                termination_reason = self._session.step_once()
-                self._accumulated_seconds -= self._control_period_seconds
-                steps_executed += 1
-                if termination_reason is not None:
-                    self._set_message(
-                        f"Episode ended ({termination_reason}); restarted from initial state."
-                    )
-
-            self._render_frame()
-            self._refresh_button_styles()
-            self._update_telemetry()
-
-        self._after_identifier = self._root.after(
-            FRAME_INTERVAL_MILLISECONDS, self._on_tick
-        )
-
-    def _on_close(self) -> None:
-        """Release MuJoCo rendering resources and exit the event loop."""
-        if self._after_identifier is not None:
-            self._root.after_cancel(self._after_identifier)
-            self._after_identifier = None
-        self._renderer.close()
-        self._root.destroy()
-
-    def run(self) -> None:
-        """Start the Tkinter event loop until the user closes the window."""
-        self._last_tick_time = time.perf_counter()
-        self._after_identifier = self._root.after(
-            FRAME_INTERVAL_MILLISECONDS, self._on_tick
-        )
-        self._root.mainloop()
+def print_status(session: SimulationSession) -> None:
+    """Print one line with the current state."""
+    state = session.state
+    angle_degrees = math.degrees(wrap_angle_radians(state.pole_angle_radians))
+    print(
+        f"[{session.phase_label}] "
+        f"x={state.cart_position_meters:+.3f} m  "
+        f"angle={angle_degrees:+6.1f} deg  "
+        f"x_dot={state.cart_velocity_meters_per_second:+.2f} m/s  "
+        f"angle_dot={state.pole_angular_velocity_radians_per_second:+.2f} rad/s"
+    )
 
 
 def parse_arguments() -> argparse.Namespace:
-    """Parse CLI options for the simulation interface."""
-    parser = argparse.ArgumentParser(
-        description="Interactive MuJoCo cart-pole simulation interface."
-    )
+    """Parse CLI options for the simulation viewer."""
+    parser = argparse.ArgumentParser(description="Watch the cart-pole simulation.")
     parser.add_argument(
         "--random-friction",
         action="store_true",
@@ -593,7 +373,7 @@ def parse_arguments() -> argparse.Namespace:
 
 
 def main() -> None:
-    """Open the simulation interface in a frozen initial state."""
+    """Open the MuJoCo viewer frozen in the initial state."""
     arguments = parse_arguments()
     environment = CartPoleEnv(randomize_friction=arguments.random_friction)
     session = SimulationSession(
@@ -605,8 +385,52 @@ def main() -> None:
         ),
         seed=arguments.seed,
     )
-    window = SimulationWindow(session=session, rl_algorithm=arguments.rl_algorithm)
-    window.run()
+    command_queue = ViewerCommandQueue()
+    control_period_seconds = 1.0 / params.CONTROL_FREQUENCY_HERTZ
+    status_message = "Frozen at initial state. Press 1 (LQR) or 2 (RL) to start."
+    print(status_message)
+
+    with mujoco.viewer.launch_passive(
+        environment.model,
+        environment.data,
+        key_callback=command_queue.on_key,
+    ) as viewer:
+        update_viewer_overlay(viewer, session, status_message)
+        viewer.sync()
+        next_step_time = time.perf_counter()
+        last_status_time = 0.0
+
+        while viewer.is_running():
+            with viewer.lock():
+                command_message = apply_viewer_commands(
+                    session, command_queue, arguments.rl_algorithm
+                )
+                if command_message is not None:
+                    status_message = command_message
+                    last_status_time = 0.0
+
+                if session.is_running:
+                    termination_reason = session.step_once()
+                    if termination_reason is not None:
+                        status_message = (
+                            f"Episode ended ({termination_reason}); restarted."
+                        )
+                        print(status_message)
+
+            update_viewer_overlay(viewer, session, status_message)
+            viewer.sync()
+
+            now = time.perf_counter()
+            if session.is_running and now - last_status_time > STATUS_INTERVAL_SECONDS:
+                print_status(session)
+                last_status_time = now
+
+            next_step_time += control_period_seconds
+            sleep_seconds = next_step_time - time.perf_counter()
+            if sleep_seconds > 0.0:
+                time.sleep(sleep_seconds)
+            else:
+                next_step_time = time.perf_counter()
 
 
 if __name__ == "__main__":
