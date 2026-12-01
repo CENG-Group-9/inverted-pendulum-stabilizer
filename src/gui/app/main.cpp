@@ -1,11 +1,15 @@
 #include "digital_twin.h"
-#include "system_status.h"
-#include <X11/Xlib.h>
 #include <cassert>
 #include <cstddef>
 #include <cstdio>
 #include <gl.h>
+#include <chrono>
 #include <iostream>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <thread>
 
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
@@ -15,49 +19,50 @@
 #include <imgui_impl_opengl3.h>
 
 #include "control.h"
+#include "core/pendulum_link.h"
+#include "emergency_stop.h"
+#include "libserialport_port.h"
 #include "plots.h"
+#include "telemetry_view.h"
 
 namespace pendulum::gui {
 int width = 1920;
 int height = 1080;
-GLFWwindow* window = NULL;
-float deltaTime = 0;
-float last_time = 0;
+GLFWwindow* window = nullptr;
 
 namespace {
+constexpr float kWarningFontSizePixels = 40.0F;
+constexpr float kWarningTopMarginPixels = 12.0F;
+
 // Callback functions for GLFW
-void error_callback(int error, const char* description) {
+void error_callback(int, const char* description) {
     fprintf(stderr, "Error: %s\n", description);
 }
 
-static void key_callback(GLFWwindow* window, int key, int scancode, int action, int mods) {
-    if (key == GLFW_KEY_ESCAPE && action == GLFW_PRESS) {
-        glfwSetWindowShouldClose(window, GLFW_TRUE);
-    }
-}
-
-void setFrameBufferSizeCallback(GLFWwindow* window, int width, int height) {
+void setFrameBufferSizeCallback(GLFWwindow*, int width, int height) {
     glViewport(0, 0, width, height);
 }
 
 // Initialization of the context of GLFW & imgui
-ImGuiIO& initialize() {
+bool initialize() {
     // glfw
+    glfwSetErrorCallback(error_callback);
     if (!glfwInit()) {
         std::cerr << "ERROR::GLFW_INITIALIZE!\n";
+        return false;
     }
-    glfwSetErrorCallback(error_callback);
     glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
     glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
     glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
 
     // Load OpenGL function pointers
-    window = glfwCreateWindow(width, height, "Inverted Pendulum", NULL, NULL);
-    if (!window) {
+    window = glfwCreateWindow(width, height, "Inverted Pendulum", nullptr, nullptr);
+    if (window == nullptr) {
         std::cerr << "ERROR::WINDOW_INITIALIZE!\n";
+        glfwTerminate();
+        return false;
     }
 
-    glfwSetKeyCallback(window, key_callback);
     glfwMakeContextCurrent(window);
     gladLoadGL(glfwGetProcAddress);
 
@@ -68,31 +73,70 @@ ImGuiIO& initialize() {
     ImGui::CreateContext();
     ImPlot::CreateContext();
     ImGuiIO& io = ImGui::GetIO();
-    io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard; // Enable Keyboard Controls
-    io.ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad;  // Enable Gamepad Controls
-    io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;     // Enable Docking
-    io.ConfigFlags |= ImGuiConfigFlags_ViewportsEnable;   // Enable multi viewports
+    // No keyboard/gamepad navigation (it could press command buttons) and no extra OS windows
+    // (every window, and the Space e-stop key, must stay inside the main window).
+    io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
 
     // Setup Platform/Renderer backends
     ImGui_ImplGlfw_InitForOpenGL(window, true);
     ImGui_ImplOpenGL3_Init();
 
-    return io;
+    return true;
 }
 
 void terminate();
 
+constexpr double kExitStopWaitSeconds = 0.2;
+constexpr auto kExitPollPause = std::chrono::milliseconds(10);
+
+// Labels the twin when what it shows is demo, stale or missing data.
+void draw_data_warning(const TelemetryView& telemetry_view) {
+    const std::optional<std::string_view> warning = telemetry_view.data_warning();
+    if (!warning) {
+        return;
+    }
+    const std::string text{*warning};
+    ImGuiViewport* viewport = ImGui::GetMainViewport();
+    ImDrawList* draw_list = ImGui::GetForegroundDrawList(viewport);
+    const ImVec2 text_size = ImGui::CalcTextSize(text.c_str());
+    const ImVec2 position{viewport->WorkPos.x + (viewport->WorkSize.x - text_size.x) * 0.5F,
+                          viewport->WorkPos.y + kWarningTopMarginPixels};
+    draw_list->AddText(ImGui::GetFont(), kWarningFontSizePixels, position,
+                       IM_COL32(255, 190, 40, 255), text.c_str());
+}
+
+// Closing while connected sends an emergency stop and gives it a short bounded chance to go out.
+void stop_rig_before_exit(PendulumLink& link) {
+    if (link.is_connected()) {
+        EmergencyStopOverlay::trigger(link);
+        const double deadline_seconds = glfwGetTime() + kExitStopWaitSeconds;
+        while (link.is_connected() && link.emergency_stop_status() == EmergencyStopStatus::Sending &&
+               glfwGetTime() < deadline_seconds) {
+            std::this_thread::sleep_for(kExitPollPause);
+            link.poll(glfwGetTime());
+        }
+    }
+    link.disconnect();
+}
+
 int run() {
-    initialize();
+    if (!initialize()) {
+        return 1;
+    }
     DigitalTwin digital_twin;
-    StatusController status_controller;
+    PendulumLink link{std::make_unique<LibSerialPort>()};
+    TelemetryView telemetry_view;
+    ControlWindow control_window;
+    PlotsWindow plots_window;
 
     while (!glfwWindowShouldClose(window)) {
-        // calculate deltatime
-        float cur_time = glfwGetTime();
-        float deltaTime = cur_time - last_time;
-        last_time = cur_time;
-        // main render loop
+        const double now_seconds = glfwGetTime();
+
+        link.poll(now_seconds);
+        telemetry_view.update(link, now_seconds);
+
+        // On Windows, dragging or resizing the main window pauses this loop; the device's
+        // heartbeat watchdog covers that gap.
         int framebuffer_width_pixels = 0;
         int framebuffer_height_pixels = 0;
         glfwGetFramebufferSize(window, &framebuffer_width_pixels, &framebuffer_height_pixels);
@@ -101,30 +145,37 @@ int run() {
         glClearColor(0.08F, 0.09F, 0.11F, 1.0F);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
-        // update system status
-        status_controller.update_status();
-        // Render digital twin
-        digital_twin.render(window, &deltaTime, framebuffer_width_pixels, framebuffer_height_pixels,
-                            status_controller.current_status());
-
-        // Render Dear ImGui
         ImGui_ImplOpenGL3_NewFrame();
         ImGui_ImplGlfw_NewFrame();
         ImGui::NewFrame();
-        pendulum::gui::ControlWindow::show_control_window();
+        ImGui::DockSpaceOverViewport(0, nullptr, ImGuiDockNodeFlags_PassthruCentralNode);
 
-        // TODO: if demo is active
-        // otherwise read actual data here
-        // PlotsWindow::demo_status_data();
-        PlotsWindow::show_plots_window(status_controller.current_status());
-        ImGui::ShowDemoWindow();
+        // Space stops the rig at once, whatever ImGui window has focus; the same press must not
+        // also hit a button this frame.
+        const bool was_emergency_stop_requested = ImGui::IsKeyPressed(ImGuiKey_Space, false);
+        if (was_emergency_stop_requested) {
+            EmergencyStopOverlay::trigger(link);
+        }
+
+        control_window.show(link, telemetry_view, now_seconds, was_emergency_stop_requested);
+        plots_window.show(telemetry_view.history(), now_seconds, telemetry_view.data_warning());
+        draw_data_warning(telemetry_view);
+        EmergencyStopOverlay::draw(link);
+
+        // The twin is drawn after the panels so the mouse capture state is current.
+        digital_twin.handle_mouse(ImGui::GetIO());
+        digital_twin.render(framebuffer_width_pixels, framebuffer_height_pixels,
+                            telemetry_view.latest().value_or(Telemetry{}));
+
         ImGui::Render();
         ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+
 
         glfwSwapBuffers(window);
         glfwPollEvents();
     }
 
+    stop_rig_before_exit(link);
     terminate();
     return 0;
 }

@@ -11,10 +11,10 @@
 #include <vector>
 
 #include "helpers/light_manager.h"
-#include "helpers/camera.h"
+#include "helpers/orbit_camera.h"
 #include "helpers/render_system.h"
 #include "helpers/shader.h"
-#include "system_status.h"
+#include "core/protocol.h"
 
 namespace pendulum::gui {
 
@@ -22,7 +22,8 @@ class DigitalTwin {
   public:
     DigitalTwin()
         : shader_(PENDULUM_SHADER_DIR "/model.vert", PENDULUM_SHADER_DIR "/model.frag"),
-          camera_(glm::vec3(0.0F, 0.2F, 0.0F)) {
+          camera_(glm::vec3(0.0F, kCameraTargetHeightMeters, 0.0F), kCameraDistanceMeters,
+                  kCameraYawRadians, kCameraPitchRadians) {
         Mesh::initWhiteTexture();
 
         lights_.setDirLight(glm::vec3(-0.4F, -1.0F, -0.6F), glm::vec3(0.8F, 0.8F, 0.8F));
@@ -46,11 +47,11 @@ class DigitalTwin {
         const glm::vec3 rod_center_meters = (rod.aabbMin + rod.aabbMax) * 0.5F;
         rod.pivot_meters = glm::vec3(rod_center_meters.x, rod.aabbMax.y, rod_center_meters.z);
 
-        update_pose(SystemStatus{});
+        update_pose(Telemetry{});
     }
 
-    Camera& camera() { return camera_; }
-    const Camera& camera() const { return camera_; }
+    OrbitCamera& camera() { return camera_; }
+    const OrbitCamera& camera() const { return camera_; }
 
     // Returns the existing entity when the name is already registered.
     Entity& add_entity(const std::string& name, const std::string& model_path) {
@@ -80,57 +81,62 @@ class DigitalTwin {
         return &entities_[index->second];
     }
 
-    // Maps SI telemetry onto the scene: the rail runs along Z and the rod tilts about X.
-    void update_pose(const SystemStatus& status) {
+    // Maps SI telemetry onto the scene: the rail runs along Z (+x of the rail is +Z) and the rod
+    // tilts about X; a positive angle tips the rod toward +Z.
+    void update_pose(const Telemetry& telemetry) {
         Entity* cart = find_entity("cart");
         Entity* rod = find_entity("rod");
         if (cart == nullptr || rod == nullptr) {
             return;
         }
 
-        const float cart_position_meters = static_cast<float>(status.cart_position_meters);
+        const float cart_position_meters = static_cast<float>(telemetry.cart_position_meters);
         cart->position.z = cart_position_meters;
 
         const float cart_top_height_meters = cart->position.y + cart->aabbMax.y * cart->scale.y;
         rod->position = glm::vec3(0.0F, cart_top_height_meters, cart_position_meters);
         rod->rotation.x =
-            kRodUprightRotationDegrees + glm::degrees(static_cast<float>(status.rod_angle_radians));
+            kRodUprightRotationDegrees + glm::degrees(static_cast<float>(telemetry.rod_angle_radians));
     }
 
-    void render(GLFWwindow* window, float *dt, int framebuffer_width_pixels, int framebuffer_height_pixels,
-                const SystemStatus& current_status) {
-        process_input(window, dt);
+    // Mouse drag orbits and the wheel zooms, only when ImGui is not using the mouse.
+    void handle_mouse(const ImGuiIO& io) {
+        if (io.WantCaptureMouse) {
+            return;
+        }
+        if (ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+            camera_.orbit(io.MouseDelta.x, io.MouseDelta.y);
+        }
+        if (io.MouseWheel != 0.0F) {
+            camera_.zoom(io.MouseWheel);
+        }
+    }
+
+    void render(int framebuffer_width_pixels, int framebuffer_height_pixels,
+                const Telemetry& current_telemetry) {
         if (framebuffer_width_pixels <= 0 || framebuffer_height_pixels <= 0) {
             return;
         }
-        
+
         glViewport(0, 0, framebuffer_width_pixels, framebuffer_height_pixels);
         glEnable(GL_DEPTH_TEST);
 
         const float aspect_ratio = static_cast<float>(framebuffer_width_pixels) /
                                    static_cast<float>(framebuffer_height_pixels);
-        update_pose(current_status);
+        update_pose(current_telemetry);
         render_system_.update(entities_, camera_, lights_, aspect_ratio);
-    }
-
-    void process_input(GLFWwindow* window, const float *dt)
-    {
-        const float cameraSpeed = 0.05f; // adjust accordingly
-        if (glfwGetKey(window, GLFW_KEY_W) == GLFW_PRESS)
-            camera_.ProcessKeyboard(FORWARD, *dt);
-        if (glfwGetKey(window, GLFW_KEY_S) == GLFW_PRESS)
-            camera_.ProcessKeyboard(BACKWARD, *dt);
-        if (glfwGetKey(window, GLFW_KEY_A) == GLFW_PRESS)
-            camera_.ProcessKeyboard(LEFT, *dt);
-        if (glfwGetKey(window, GLFW_KEY_D) == GLFW_PRESS)
-            camera_.ProcessKeyboard(RIGHT, *dt);
     }
 
   private:
     static constexpr float kRodUprightRotationDegrees = 180.0F;
+    // Side-on default view so that +x of the rail (+Z in the scene) points to the right.
+    static constexpr float kCameraTargetHeightMeters = 0.2F;
+    static constexpr float kCameraDistanceMeters = 1.6F;
+    static constexpr float kCameraYawRadians = 2.62F; // about 150 degrees
+    static constexpr float kCameraPitchRadians = 0.26F; // about 15 degrees
 
     Shader shader_;
-    Camera camera_;
+    OrbitCamera camera_;
     LightManager lights_;
     RenderSystem render_system_;
     std::vector<Entity> entities_;

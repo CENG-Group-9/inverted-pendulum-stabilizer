@@ -3,17 +3,16 @@
 
 #include <vector>
 #include "entity.h"
-#include "camera.h"
+#include "orbit_camera.h"
 #include "light_manager.h"
 #include "model.h"
 
 class RenderSystem {
 public:
-    void update(std::vector<Entity>& entities, Camera& camera, 
+    void update(std::vector<Entity>& entities, const pendulum::gui::OrbitCamera& camera,
                 const LightManager& lights, float aspectRatio) {
-        glm::mat4 projection = glm::perspective(glm::radians(camera.Zoom),
-                                                 aspectRatio, 0.1f, 100.0f);
-        glm::mat4 view = camera.GetViewMatrix();
+        glm::mat4 projection = camera.projection_matrix(aspectRatio);
+        glm::mat4 view = camera.view_matrix();
 
         for (auto& e : entities) {
             if (e.usesBlending) {
@@ -25,7 +24,7 @@ public:
             e.shader->setMat4("projection", projection);
             e.shader->setMat4("view", view);
             e.shader->setMat4("model", e.getModelMatrix());
-            e.shader->setVec3("viewPos", camera.Position);
+            e.shader->setVec3("viewPos", camera.position_meters());
             lights.ApplyLights(*e.shader);
             e.model.Draw(*e.shader);
             if (e.usesBlending) {
