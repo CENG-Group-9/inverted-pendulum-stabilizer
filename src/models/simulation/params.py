@@ -314,7 +314,7 @@ NOMINAL_PHYSICS = PhysicsParameters(
 CART_VISCOUS_FRICTION_RANGE = UniformRange(0.5, 8.0)
 CART_DRY_FRICTION_RANGE = UniformRange(0.5, 3.0)
 POLE_VISCOUS_FRICTION_RANGE = UniformRange(1e-5, 1e-3)
-POLE_DRY_FRICTION_RANGE = UniformRange(0.001, 0.008)
+POLE_DRY_FRICTION_RANGE = UniformRange(0.001, 0.005)  # estimate from parts (KFL08 contact seals + E6B2 <= 0.98 mN m), not measured
 CART_MASS_SCALE_RANGE = UniformRange(0.8, 1.4)
 DRIVE_REFLECTED_MASS_RANGE_KILOGRAMS = UniformRange(1.0, 7.0)  # rotor inertia unmeasured
 MOTOR_STALL_FORCE_SCALE_RANGE = UniformRange(0.75, 1.25)

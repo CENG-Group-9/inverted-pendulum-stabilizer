@@ -117,6 +117,11 @@ def parse_arguments() -> argparse.Namespace:
         help="saved balance policy that catches the pole for --task rl_catch",
     )
     parser.add_argument(
+        "--evaluate-randomized",
+        action="store_true",
+        help="pick the best policy on randomized physics instead of the nominal rig",
+    )
+    parser.add_argument(
         "--torch-threads",
         type=int,
         default=4,
@@ -261,7 +266,7 @@ def main() -> None:
         balance_policy_path=arguments.balance_policy,
     )
     evaluation_environment = make_environment(
-        randomize_physics=False,
+        randomize_physics=arguments.evaluate_randomized,
         task=arguments.task,
         training=False,
         balance_policy_path=arguments.balance_policy,

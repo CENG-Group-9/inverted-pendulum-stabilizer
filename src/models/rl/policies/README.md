@@ -43,3 +43,23 @@ Success means the pole is within 10 deg of upright for the last 5 s of a 15 s ep
 | Balance from +-5 deg | 20/20 | 40/40 |
 | Balance from +-10 deg | 0/20 (track limit) | 6/40 |
 | Swing-up from hanging + balance | 20/20, upright after 4.6 s | 26/40 |
+
+Both policies were trained with pivot dry friction drawn from 0.001-0.008 N m. Most
+randomized failures above come from the top of that range: a stiff pivot lets the pole
+stick a few degrees off upright. `simulation/params.py` now draws 0.001-0.005 N m, an
+estimate from the parts (KFL08 contact seals, E6B2 encoder at most 0.98 mN m), not a
+measurement. With that range (randomized physics, seeds as listed):
+
+| Swing-up from hanging + balance | Seeds 0-159 | Seeds 240-559 |
+|---|---|---|
+| These RL policies | 136/160 | 265/320 |
+| LQR (`lqr/lqr.py`) | 124/160 | not run |
+
+Retraining the swing-up policy on the narrower range (two seeds, 6M steps each) did not
+beat these policies, so they stay.
+
+## On the ESP32
+
+`python -m rl.export_header` writes both actors and the hand-over rule to
+`rl/rl_policy.h` (float32, about 9,300 weights). `src/firmware/control` calls its
+`rl_controller_step` in RL mode.
