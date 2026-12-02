@@ -1,0 +1,3 @@
+src/models/lqr/lqr_gains.h text eol=lf
+src/models/lqr/rig_constants.h text eol=lf
+src/models/rl/rl_policy.h text eol=lf
