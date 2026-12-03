@@ -401,8 +401,14 @@ class SerialPortWindow {
             status_controller.set_demo_data_enabled(is_demo_data_enabled);
         }
         ImGui::SameLine();
-        ImGui::TextUnformatted(status_controller.is_using_demo_data() ? "(demo data)"
-                                                                      : "(live telemetry)");
+        if (status_controller.is_using_demo_data()) {
+            // Orange, so demo motion is never mistaken for the real rig
+            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.6f, 0.1f, 1.0f));
+            ImGui::TextUnformatted("Using demo data");
+            ImGui::PopStyleColor();
+        } else {
+            ImGui::TextUnformatted("(live telemetry)");
+        }
         ImGui::End();
     }
 

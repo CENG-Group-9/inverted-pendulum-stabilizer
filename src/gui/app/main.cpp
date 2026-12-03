@@ -1,6 +1,5 @@
 #include "digital_twin.h"
 #include "system_status.h"
-#include <X11/Xlib.h>
 #include <cassert>
 #include <cstddef>
 #include <cstdio>
