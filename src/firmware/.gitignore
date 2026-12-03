@@ -1,3 +1,5 @@
 .pio/
 sdkconfig.*
 !sdkconfig.defaults
+!sdkconfig.defaults.esp32
+!sdkconfig.defaults.esp32s3

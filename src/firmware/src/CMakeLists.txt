@@ -1,1 +1,16 @@
-idf_component_register(SRCS main.cpp motor_driver.cpp)
+idf_component_register(
+    SRCS
+        main.cpp
+        motor_driver.cpp
+        quadrature_encoder.cpp
+        rig_supervisor.cpp
+        simulated_rig.cpp
+        websocket_server.cpp
+        wifi_access_point.cpp
+        ../control/lqr_controller.c
+        ../control/pendulum_state_estimator.c
+    INCLUDE_DIRS
+        .
+        ../control
+        ../../models/lqr
+)

@@ -1,2 +1,8 @@
-# Modül 16 MB flash taşır (ESP32-S3-WROOM-1 N16R8)
-CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+# WebSocket support in the HTTP server (ws://192.168.4.1:80/ws)
+CONFIG_HTTPD_WS_SUPPORT=y
+# 1 ms ticks: the 5 ms control period is exactly 5 ticks
+CONFIG_FREERTOS_HZ=1000
+# No TLS on the rig: the CA certificate bundle is not needed
+CONFIG_MBEDTLS_CERTIFICATE_BUNDLE=n
+# ESP-IDF 6 reports a finished WebSocket handshake only through this callback
+CONFIG_HTTPD_WS_POST_HANDSHAKE_CB_SUPPORT=y

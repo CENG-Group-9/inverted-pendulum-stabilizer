@@ -1,0 +1,4 @@
+# ESP32-WROOM-32 DevKit: 4 MB flash
+CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
+# Low transmit power from the start: the DevKit on a laptop USB port resets at full power
+CONFIG_ESP_PHY_MAX_WIFI_TX_POWER=10
