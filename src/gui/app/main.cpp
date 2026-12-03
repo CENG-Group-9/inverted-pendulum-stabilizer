@@ -73,10 +73,6 @@ ImGuiIO& initialize() {
     io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;     // Enable Docking
     io.ConfigFlags |= ImGuiConfigFlags_ViewportsEnable;   // Enable multi viewports
 
-    // Setup Platform/Renderer backends
-    ImGui_ImplGlfw_InitForOpenGL(window, true);
-    ImGui_ImplOpenGL3_Init();
-
     return io;
 }
 
@@ -85,7 +81,16 @@ void terminate();
 int run() {
     initialize();
     DigitalTwin digital_twin;
+    glfwSetWindowUserPointer(window, &digital_twin);
+    glfwSetCursorPosCallback(window, DigitalTwin::cursor_position_callback);
+    glfwSetScrollCallback(window, DigitalTwin::scroll_callback);
+
+    // ImGui installs its callbacks last so it chains to the ones above.
+    ImGui_ImplGlfw_InitForOpenGL(window, true);
+    ImGui_ImplOpenGL3_Init();
+
     StatusController status_controller;
+    SerialPortWindow serial_port_window;
 
     while (!glfwWindowShouldClose(window)) {
         // calculate deltatime
@@ -111,15 +116,24 @@ int run() {
         ImGui_ImplOpenGL3_NewFrame();
         ImGui_ImplGlfw_NewFrame();
         ImGui::NewFrame();
-        pendulum::gui::ControlWindow::show_control_window();
+        pendulum::gui::ControlWindow::show_control_window(status_controller);
+        serial_port_window.show(status_controller);
 
         // TODO: if demo is active
         // otherwise read actual data here
         // PlotsWindow::demo_status_data();
         PlotsWindow::show_plots_window(status_controller.current_status());
-        ImGui::ShowDemoWindow();
+        // ImGui::ShowDemoWindow();
         ImGui::Render();
         ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+
+        // Multi-viewport: update the extra OS windows ImGui created for undocked panels.
+        if (ImGui::GetIO().ConfigFlags & ImGuiConfigFlags_ViewportsEnable) {
+            GLFWwindow* const backup_context = glfwGetCurrentContext();
+            ImGui::UpdatePlatformWindows();
+            ImGui::RenderPlatformWindowsDefault();
+            glfwMakeContextCurrent(backup_context);
+        }
 
         glfwSwapBuffers(window);
         glfwPollEvents();
@@ -129,8 +143,7 @@ int run() {
     return 0;
 }
 
-void terminate() 
-{
+void terminate() {
     ImGui_ImplOpenGL3_Shutdown();
     ImGui_ImplGlfw_Shutdown();
     ImPlot::DestroyContext();
@@ -138,6 +151,7 @@ void terminate()
     glfwDestroyWindow(window);
     glfwTerminate();
 }
+
 } // namespace
 } // namespace pendulum::gui
 

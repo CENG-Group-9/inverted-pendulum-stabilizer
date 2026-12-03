@@ -5,6 +5,8 @@
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 
+#include <cstdio>
+
 // Defines several possible options for camera movement. Used as abstraction to stay away from window-system specific input methods
 enum Camera_Movement {
     FORWARD,
@@ -113,6 +115,14 @@ public:
             Zoom = 1.0f;
         if (Zoom > 45.0f)
             Zoom = 45.0f;
+    }
+
+    // prints the arguments needed to recreate this camera with the vector constructor
+    void print_camera_information() const
+    {
+        std::printf(
+            "glm::vec3(%.6ff, %.6ff, %.6ff), glm::vec3(%.6ff, %.6ff, %.6ff), %.6ff, %.6ff\n",
+            Position.x, Position.y, Position.z, WorldUp.x, WorldUp.y, WorldUp.z, Yaw, Pitch);
     }
 
 private:

@@ -1,31 +1,41 @@
 #pragma once
 #include <imgui.h>
 
+#include "system_status.h"
+
 namespace pendulum::gui {
-    class ControlWindow
-    {
-        public:
-        static void show_control_window(bool *p_open = NULL) 
-        {
-            static int opt_demo_mode = 0;
-            static bool opt_demo_mode_changed = false;
-            static ImGuiDockNodeFlags flags;
+class ControlWindow {
+  public:
+    static void show_control_window(StatusController& status_controller, bool* p_open = NULL) {
+        static bool is_mode_changed = false;
+        static ImGuiDockNodeFlags flags;
 
-            ImGui::DockSpaceOverViewport(0, nullptr, ImGuiDockNodeFlags_PassthruCentralNode);
+        ImGui::DockSpaceOverViewport(0, nullptr, ImGuiDockNodeFlags_PassthruCentralNode);
 
-            // Refocus our window to minimize perceived loss of focus when changing mode (caused by the fact that each use a different window, which would not happen in a real app)
-            if (opt_demo_mode_changed)
-                ImGui::SetNextWindowFocus();
+        // Refocus our window to minimize perceived loss of focus when changing mode (caused by the
+        // fact that each use a different window, which would not happen in a real app)
+        if (is_mode_changed)
+            ImGui::SetNextWindowFocus();
 
-            ImGui::Begin("Examples: Dockspace", p_open, ImGuiWindowFlags_MenuBar);
+        ImGui::Begin("Examples: Dockspace", p_open, ImGuiWindowFlags_MenuBar);
 
-            ImGui::SeparatorText("Inverted pendulum controllers");
-            opt_demo_mode_changed = false;
-            opt_demo_mode_changed |= ImGui::RadioButton("RL controller", &opt_demo_mode, 0);
-            opt_demo_mode_changed |= ImGui::RadioButton("LQR controller", &opt_demo_mode, 1);
-            opt_demo_mode_changed |= ImGui::RadioButton("Manual controller", &opt_demo_mode, 2);
-
-            ImGui::End();  
+        ImGui::SeparatorText("Inverted pendulum controllers");
+        is_mode_changed = false;
+        int selected_mode = static_cast<int>(status_controller.controller_mode());
+        if (ImGui::RadioButton("RL controller", &selected_mode, 0)) {
+            status_controller.set_controller_mode(ControllerMode::Rl);
+            is_mode_changed = true;
         }
-    };
-}
+        if (ImGui::RadioButton("LQR controller", &selected_mode, 1)) {
+            status_controller.set_controller_mode(ControllerMode::Lqr);
+            is_mode_changed = true;
+        }
+        if (ImGui::RadioButton("Manual controller", &selected_mode, 2)) {
+            status_controller.set_controller_mode(ControllerMode::Manual);
+            is_mode_changed = true;
+        }
+
+        ImGui::End();
+    }
+};
+} // namespace pendulum::gui

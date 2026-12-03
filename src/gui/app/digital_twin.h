@@ -10,8 +10,8 @@
 #include <unordered_map>
 #include <vector>
 
-#include "helpers/light_manager.h"
 #include "helpers/camera.h"
+#include "helpers/light_manager.h"
 #include "helpers/render_system.h"
 #include "helpers/shader.h"
 #include "system_status.h"
@@ -22,7 +22,10 @@ class DigitalTwin {
   public:
     DigitalTwin()
         : shader_(PENDULUM_SHADER_DIR "/model.vert", PENDULUM_SHADER_DIR "/model.frag"),
-          camera_(glm::vec3(0.0F, 0.2F, 0.0F)) {
+          camera_(glm::vec3(1.773812f, 0.213877f, 0.050505f), 
+                  glm::vec3(0.000000f, 1.000000f, 0.000000f), 
+                  -179.397202f, -6.589843f) 
+    {
         Mesh::initWhiteTexture();
 
         lights_.setDirLight(glm::vec3(-0.4F, -1.0F, -0.6F), glm::vec3(0.8F, 0.8F, 0.8F));
@@ -97,13 +100,13 @@ class DigitalTwin {
             kRodUprightRotationDegrees + glm::degrees(static_cast<float>(status.rod_angle_radians));
     }
 
-    void render(GLFWwindow* window, float *dt, int framebuffer_width_pixels, int framebuffer_height_pixels,
-                const SystemStatus& current_status) {
+    void render(GLFWwindow* window, float* dt, int framebuffer_width_pixels,
+                int framebuffer_height_pixels, const SystemStatus& current_status) {
         process_input(window, dt);
         if (framebuffer_width_pixels <= 0 || framebuffer_height_pixels <= 0) {
             return;
         }
-        
+
         glViewport(0, 0, framebuffer_width_pixels, framebuffer_height_pixels);
         glEnable(GL_DEPTH_TEST);
 
@@ -113,8 +116,11 @@ class DigitalTwin {
         render_system_.update(entities_, camera_, lights_, aspect_ratio);
     }
 
-    void process_input(GLFWwindow* window, const float *dt)
-    {
+    void process_input(GLFWwindow* window, const float* dt) {
+        if (ImGui::GetIO().WantCaptureKeyboard) {
+            return;
+        }
+
         const float cameraSpeed = 0.05f; // adjust accordingly
         if (glfwGetKey(window, GLFW_KEY_W) == GLFW_PRESS)
             camera_.ProcessKeyboard(FORWARD, *dt);
@@ -124,6 +130,58 @@ class DigitalTwin {
             camera_.ProcessKeyboard(LEFT, *dt);
         if (glfwGetKey(window, GLFW_KEY_D) == GLFW_PRESS)
             camera_.ProcessKeyboard(RIGHT, *dt);
+        if (glfwGetKey(window, GLFW_KEY_SPACE) == GLFW_PRESS)
+            camera_.ProcessKeyboard(UP, *dt);
+        if (glfwGetKey(window, GLFW_KEY_LEFT_SHIFT) == GLFW_PRESS)
+            camera_.ProcessKeyboard(DOWN, *dt);
+        if (glfwGetKey(window, GLFW_KEY_C) == GLFW_RELEASE && 
+                glfwGetKey(window, GLFW_KEY_LEFT_ALT) == GLFW_RELEASE) 
+        {
+            camera_.print_camera_information();
+        }
+
+    }
+
+    // GLFW trampoline: recovers the instance from the window, then forwards the event.
+    static void cursor_position_callback(GLFWwindow* window, double x_position, double y_position) {
+        static_cast<DigitalTwin*>(glfwGetWindowUserPointer(window))
+            ->mouse_callback(window, x_position, y_position);
+    }
+
+    static void scroll_callback(GLFWwindow* window, double x_offset, double y_offset) {
+        static_cast<DigitalTwin*>(glfwGetWindowUserPointer(window))->zoom_camera(y_offset);
+    }
+
+    void zoom_camera(double scroll_offset) {
+        if (ImGui::GetIO().WantCaptureMouse) {
+            return;
+        }
+
+        camera_.ProcessMouseScroll(static_cast<float>(scroll_offset));
+    }
+
+    void mouse_callback(GLFWwindow* window, double x_position, double y_position) {
+        if (ImGui::GetIO().WantCaptureMouse) {
+            is_first_mouse_ = true;
+            return;
+        }
+
+        if (glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) != GLFW_PRESS) {
+            is_first_mouse_ = true; // the next drag starts from the new position
+            return;
+        }
+
+        if (is_first_mouse_) {
+            last_cursor_x_ = x_position;
+            last_cursor_y_ = y_position;
+            is_first_mouse_ = false;
+        }
+
+        const float x_offset = static_cast<float>(x_position - last_cursor_x_);
+        const float y_offset = static_cast<float>(last_cursor_y_ - y_position);
+        last_cursor_x_ = x_position;
+        last_cursor_y_ = y_position;
+        camera_.ProcessMouseMovement(x_offset, y_offset);
     }
 
   private:
@@ -135,6 +193,10 @@ class DigitalTwin {
     RenderSystem render_system_;
     std::vector<Entity> entities_;
     std::unordered_map<std::string, std::size_t> entity_index_by_name_;
+
+    bool is_first_mouse_{true};
+    double last_cursor_x_{0.0};
+    double last_cursor_y_{0.0};
 };
 
 } // namespace pendulum::gui

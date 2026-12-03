@@ -15,7 +15,7 @@ enum class GraphOption { CartPosition, CartVelocity, RodAngle, RodAngularVelocit
 class PlotsWindow {
   public:
     // About 30 seconds of history at 100 Hz. Older samples are dropped.
-    static constexpr std::size_t kMaximumSamples = 3000;
+    static constexpr std::size_t kMaximumSamples = 1000;
 
     static inline unsigned int num_measurements;
     static inline std::deque<SystemStatus> status_data;
