@@ -1,6 +1,5 @@
 #include "digital_twin.h"
 #include "system_status.h"
-#include <X11/Xlib.h>
 #include <cassert>
 #include <cstddef>
 #include <cstdio>
@@ -126,6 +125,7 @@ int run() {
         // ImGui::ShowDemoWindow();
         ImGui::Render();
         ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+
 
         // Multi-viewport: update the extra OS windows ImGui created for undocked panels.
         if (ImGui::GetIO().ConfigFlags & ImGuiConfigFlags_ViewportsEnable) {
