@@ -1,0 +1,94 @@
+#include "safety_monitor.h"
+
+#include <cmath>
+
+namespace pendulum::firmware {
+
+namespace {
+
+[[nodiscard]] bool is_finite_input(const SafetyInput& input) {
+    return std::isfinite(input.position_radians) && std::isfinite(input.speed_radians_per_second) &&
+           std::isfinite(input.applied_duty_ratio);
+}
+
+} // namespace
+
+SafetyMonitor::SafetyMonitor(const SafetyLimits& limits) : limits_{limits} {}
+
+void SafetyMonitor::feed_command_watchdog() {
+    seconds_since_command_ = 0.0F;
+}
+
+SafetyFault SafetyMonitor::evaluate(const SafetyInput& input, float elapsed_seconds) {
+    // Hata kilitlidir: ilk neden korunur
+    if (fault_ != SafetyFault::None) {
+        return fault_;
+    }
+
+    const float safe_elapsed_seconds{elapsed_seconds > 0.0F ? elapsed_seconds : 0.0F};
+
+    if (!is_finite_input(input)) {
+        fault_ = SafetyFault::InvalidMeasurement;
+        return fault_;
+    }
+
+    if (std::abs(input.position_radians) > limits_.max_position_radians) {
+        fault_ = SafetyFault::PositionLimit;
+        return fault_;
+    }
+
+    if (std::abs(input.speed_radians_per_second) > limits_.max_speed_radians_per_second) {
+        fault_ = SafetyFault::Overspeed;
+        return fault_;
+    }
+
+    const bool is_driving{std::abs(input.applied_duty_ratio) >= limits_.stall_duty_ratio_threshold};
+    const bool is_standing_still{std::abs(input.speed_radians_per_second) < limits_.stall_speed_radians_per_second};
+    seconds_stalled_ = (is_driving && is_standing_still) ? seconds_stalled_ + safe_elapsed_seconds : 0.0F;
+    if (seconds_stalled_ > limits_.stall_timeout_seconds) {
+        fault_ = SafetyFault::StallOrEncoderFailure;
+        return fault_;
+    }
+
+    seconds_since_command_ += safe_elapsed_seconds;
+    if (seconds_since_command_ > limits_.command_timeout_seconds) {
+        fault_ = SafetyFault::CommandTimeout;
+        return fault_;
+    }
+
+    return fault_;
+}
+
+SafetyFault SafetyMonitor::fault() const {
+    return fault_;
+}
+
+bool SafetyMonitor::has_fault() const {
+    return fault_ != SafetyFault::None;
+}
+
+void SafetyMonitor::reset() {
+    fault_ = SafetyFault::None;
+    seconds_since_command_ = 0.0F;
+    seconds_stalled_ = 0.0F;
+}
+
+const char* to_string(SafetyFault fault) {
+    switch (fault) {
+    case SafetyFault::None:
+        return "None";
+    case SafetyFault::InvalidMeasurement:
+        return "InvalidMeasurement";
+    case SafetyFault::PositionLimit:
+        return "PositionLimit";
+    case SafetyFault::Overspeed:
+        return "Overspeed";
+    case SafetyFault::StallOrEncoderFailure:
+        return "StallOrEncoderFailure";
+    case SafetyFault::CommandTimeout:
+        return "CommandTimeout";
+    }
+    return "Unknown";
+}
+
+} // namespace pendulum::firmware

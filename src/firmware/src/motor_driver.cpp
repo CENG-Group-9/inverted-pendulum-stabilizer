@@ -59,7 +59,8 @@ void apply_duty(ledc_channel_t channel, std::uint32_t duty) {
 
 } // namespace
 
-MotorDriver::MotorDriver(const MotorDriverPins& pins) : pins_{pins} {
+MotorDriver::MotorDriver(const MotorDriverPins& pins, const DutyLimits& limits)
+    : pins_{pins}, duty_limiter_{limits} {
     configure_enable_pin(pins_.forward_enable);
     configure_enable_pin(pins_.reverse_enable);
     configure_timer();
@@ -68,19 +69,35 @@ MotorDriver::MotorDriver(const MotorDriverPins& pins) : pins_{pins} {
 }
 
 void MotorDriver::enable() {
+    // Açılışta motor sıfır duty'den başlar
+    duty_limiter_.reset();
+    apply_duty_ratio(0.0F);
     ESP_ERROR_CHECK(gpio_set_level(pins_.forward_enable, 1));
     ESP_ERROR_CHECK(gpio_set_level(pins_.reverse_enable, 1));
 }
 
 void MotorDriver::disable() {
-    // Önce duty sıfırlanır, sonra sürücü kapatılır
-    set_duty_ratio(0.0F);
+    // Önce sürücü kesilir, sonra duty sıfırlanır; rampa uygulanmaz
     ESP_ERROR_CHECK(gpio_set_level(pins_.forward_enable, 0));
     ESP_ERROR_CHECK(gpio_set_level(pins_.reverse_enable, 0));
+    duty_limiter_.reset();
+    apply_duty_ratio(0.0F);
 }
 
-void MotorDriver::set_duty_ratio(float duty_ratio) {
-    // Geçersiz sayı gelirse güvenli taraf durmaktır
+void MotorDriver::set_target_duty_ratio(float target_duty_ratio) {
+    duty_limiter_.set_target(target_duty_ratio);
+}
+
+void MotorDriver::update(float elapsed_seconds) {
+    apply_duty_ratio(duty_limiter_.step(elapsed_seconds));
+}
+
+float MotorDriver::applied_duty_ratio() const {
+    return duty_limiter_.current_duty_ratio();
+}
+
+void MotorDriver::apply_duty_ratio(float duty_ratio) {
+    // Mutlak güvenlik: sınırlayıcıdan gelse bile değer -1..1 dışına çıkamaz
     const float safe_ratio = std::isnan(duty_ratio) ? 0.0F : std::clamp(duty_ratio, -1.0F, 1.0F);
     const auto duty = static_cast<std::uint32_t>(std::abs(safe_ratio) * static_cast<float>(kMaxDuty));
     const bool is_forward = safe_ratio >= 0.0F;
