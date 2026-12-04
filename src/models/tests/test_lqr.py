@@ -16,6 +16,7 @@ from lqr.lqr import (
     compute_latency_system,
     compute_linearized_system,
     compute_lqr_gains,
+    force_gain_margin,
     physical_gain_table,
     pole_effective_length_meters,
     pole_moment_of_inertia_about_center,
@@ -485,3 +486,9 @@ def test_lqr_balances_one_randomized_rig() -> None:
 def test_config_rejects_invalid_settings(invalid_setting: dict[str, float]) -> None:
     with pytest.raises(ValueError):
         LqrConfig(**invalid_setting)
+
+
+def test_nominal_gains_tolerate_motor_force_spread() -> None:
+    lowest, highest = force_gain_margin(compute_lqr_gains())
+    assert lowest < params.MOTOR_STALL_FORCE_SCALE_RANGE.lowest
+    assert highest > params.MOTOR_STALL_FORCE_SCALE_RANGE.highest

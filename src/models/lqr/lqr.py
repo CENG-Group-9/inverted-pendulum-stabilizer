@@ -342,6 +342,29 @@ def compute_lqr_gains(
     return solve_lqr(config, physics, friction)[0]
 
 
+def force_gain_margin(
+    gains: np.ndarray,
+    config: LqrConfig = LqrConfig(),
+    physics: params.PhysicsParameters = params.NOMINAL_PHYSICS,
+    step: float = 0.01,
+    max_scale: float = 20.0,
+) -> tuple[float, float]:
+    """Lowest and highest force scale for which the gains keep the loop stable."""
+    state_matrix, input_matrix = compute_latency_system(config, physics)
+    feedback = input_matrix @ gains.reshape(1, -1)
+
+    def is_stable(scale: float) -> bool:
+        return np.max(np.abs(np.linalg.eigvals(state_matrix - scale * feedback))) < 1.0
+
+    lowest = 1.0
+    while lowest - step > 0.0 and is_stable(lowest - step):
+        lowest -= step
+    highest = 1.0
+    while highest + step <= max_scale and is_stable(highest + step):
+        highest += step
+    return lowest, highest
+
+
 def physical_gain_table(
     config: LqrConfig = LqrConfig(),
     physics: params.PhysicsParameters = params.NOMINAL_PHYSICS,
