@@ -44,6 +44,11 @@ KEY_2 = 50
 KEY_3 = 51
 KEY_LEFT_ARROW = 263
 KEY_RIGHT_ARROW = 262
+KEY_A = 65
+KEY_C = 67
+KEY_D = 68
+KEY_J = 74
+KEY_L = 76
 KEY_SPACE = 32
 KEY_R = 82
 KEY_U = 85
@@ -61,6 +66,10 @@ BALANCE_POLICY_PATH = POLICY_DIRECTORY / "balance_ppo.zip"
 # like the manual left/right buttons on the rig.
 JOG_DURATION_SECONDS = 0.1  # about 15 cm of travel with the motor off; balancing recovers
 JOG_COMMAND = 1.0
+TARGET_STEP_METERS = 0.05
+TARGET_LIMIT_METERS = min(0.15, params.CART_CENTER_TRAVEL_LIMIT_METERS - 0.05)
+POLE_PUSH_FORCE_NEWTONS = 1.0
+POLE_PUSH_DURATION_SECONDS = 0.10
 # The observation stores the command as float32; larger gaps mean a jog replaced it.
 JOG_DETECT_TOLERANCE = 1e-4
 UPRIGHT_START_ANGLE_RADIANS = 0.02
@@ -68,7 +77,11 @@ END_PAUSE_SECONDS = 1.0
 STATUS_INTERVAL_SECONDS = 0.5
 OVERLAY_INTERVAL_SECONDS = 0.05
 
-HELP_LEFT = "1 STOP\n2 LQR\n3 RL\nLeft/Right jog cart\nR reset hanging\nU reset upright\nSpace pause"
+HELP_LEFT = (
+    "1 STOP\n2 LQR\n3 RL\nLeft/Right target (LQR)\n"
+    "C center target\nA/D push pole\nJ/L jog motor\n"
+    "R reset hanging\nU reset upright\nSpace pause"
+)
 
 
 class Controller(Protocol):
@@ -107,8 +120,10 @@ class LqrController:
     def reset(self) -> None:
         self._controller.reset()
 
-    def command(self, env: CartPoleEnv) -> float:
-        return self._controller.force_command(env.measured_state())
+    def command(self, env: CartPoleEnv, target_cart_position_meters: float = 0.0) -> float:
+        return self._controller.force_command(
+            env.measured_state(), target_cart_position_meters
+        )
 
 
 class RlController:
@@ -210,6 +225,14 @@ class DemoSession:
         self._jog_direction = 0
         self._jog_steps_remaining = 0
         self._steps_per_jog = round(JOG_DURATION_SECONDS * params.CONTROL_FREQUENCY_HERTZ)
+        self._pole_body_id = env.model.body("pole").id
+        self.target_cart_position_meters = 0.0
+        self._pole_push_direction = 0
+        self._pole_push_steps_remaining = 0
+        self._pole_push_steps = max(
+            1, round(POLE_PUSH_DURATION_SECONDS * params.CONTROL_FREQUENCY_HERTZ)
+        )
+        self._last_pole_push_force_newtons = 0.0
         self._end_pause_steps = round(END_PAUSE_SECONDS * params.CONTROL_FREQUENCY_HERTZ)
         self.reset(upright=False, seed=seed)
 
@@ -245,6 +268,23 @@ class DemoSession:
         self.end_reason = None
         self._end_steps_remaining = 0
         self._jog_steps_remaining = 0
+        self._pole_push_steps_remaining = 0
+        self._last_pole_push_force_newtons = 0.0
+        self.env.data.xfrc_applied[self._pole_body_id, :] = 0.0
+
+    def change_target(self, direction: int) -> None:
+        self.target_cart_position_meters = float(np.clip(
+            self.target_cart_position_meters + direction * TARGET_STEP_METERS,
+            -TARGET_LIMIT_METERS, TARGET_LIMIT_METERS,
+        ))
+
+    def center_target(self) -> None:
+        self.target_cart_position_meters = 0.0
+
+    def push_pole(self, direction: int) -> None:
+        self._pole_push_direction = direction
+        self._pole_push_steps_remaining = self._pole_push_steps
+        self._pole_push_visual_until = time.perf_counter() + 0.8
 
     def jog(self, direction: int) -> None:
         """Drive the cart motor by hand for a moment; direction is +1 (right) or -1."""
@@ -254,16 +294,32 @@ class DemoSession:
     def step(self) -> StepReport:
         """Advance one control period; restart after the end pause."""
         if self.end_reason is not None:
+            self.env.data.xfrc_applied[self._pole_body_id, :] = 0.0
+            self._last_pole_push_force_newtons = 0.0
             self._end_steps_remaining -= 1
             if self._end_steps_remaining <= 0:
                 self.reset(upright=False)
             return StepReport(True, self.end_reason, 0.0)
 
-        # The controller still runs during a jog so its state keeps up with the rig.
-        command = self.controller.command(self.env)
+        if isinstance(self.controller, LqrController):
+            command = self.controller.command(
+                self.env, target_cart_position_meters=self.target_cart_position_meters
+            )
+        else:
+            command = self.controller.command(self.env)
         if self._jog_steps_remaining > 0:
             command = self._jog_direction * self.jog_command
             self._jog_steps_remaining -= 1
+
+        push_force = 0.0
+        if self._pole_push_steps_remaining > 0:
+            push_force = self._pole_push_direction * POLE_PUSH_FORCE_NEWTONS
+            self._pole_push_steps_remaining -= 1
+
+        self.env.data.xfrc_applied[self._pole_body_id, :] = 0.0
+        self.env.data.xfrc_applied[self._pole_body_id, 0] = push_force
+        self._last_pole_push_force_newtons = push_force
+
         _, _, terminated, _, info = self.env.step([command])
         self.steps += 1
         # The 15 s episode time limit is ignored: the demo runs until it fails.
@@ -276,13 +332,18 @@ class DemoSession:
         """Left and right text columns for the on-screen status."""
         state = self.env.state()
         angle_degrees = math.degrees(wrap_angle_radians(state.pole_angle_radians))
-        labels = ["Mode", "Phase", "Pole angle", "Cart position", "Time"]
+        labels = [
+            "Mode", "Phase", "Pole angle", "Cart position",
+            "Target (LQR only)", "Pole push", "Time",
+        ]
         phase = self.controller.phase
         values = [
             self.mode,
             phase,
             f"{angle_degrees:+.1f} deg",
             f"{state.cart_position_meters:+.3f} m",
+            f"{self.target_cart_position_meters:+.3f} m",
+            f"{self._last_pole_push_force_newtons:+.1f} N",
             f"{self.time_seconds:.1f} s",
         ]
         if self.end_reason is not None:
@@ -304,6 +365,9 @@ class DemoControls:
         self.paused = False
         self.requested_mode: str | None = None
         self.requested_jog = 0
+        self.requested_target_direction = 0
+        self.requested_target_center = False
+        self.requested_pole_push = 0
         self.requested_reset: str | None = None
 
     def on_key(self, keycode: int) -> None:
@@ -311,8 +375,18 @@ class DemoControls:
         if keycode in MODE_KEYS:
             self.requested_mode = MODE_KEYS[keycode]
         elif keycode == KEY_RIGHT_ARROW:
-            self.requested_jog = 1
+            self.requested_target_direction = 1
         elif keycode == KEY_LEFT_ARROW:
+            self.requested_target_direction = -1
+        elif keycode == KEY_C:
+            self.requested_target_center = True
+        elif keycode == KEY_D:
+            self.requested_pole_push = 1
+        elif keycode == KEY_A:
+            self.requested_pole_push = -1
+        elif keycode == KEY_L:
+            self.requested_jog = 1
+        elif keycode == KEY_J:
             self.requested_jog = -1
         elif keycode == KEY_SPACE:
             self.paused = not self.paused
@@ -331,6 +405,21 @@ class DemoControls:
         if self.requested_reset is not None:
             reset, self.requested_reset = self.requested_reset, None
             session.reset(upright=reset == "upright")
+
+        if self.requested_target_direction:
+            direction = self.requested_target_direction
+            self.requested_target_direction = 0
+            session.change_target(direction)
+
+        if self.requested_target_center:
+            self.requested_target_center = False
+            session.center_target()
+
+        if self.requested_pole_push:
+            direction = self.requested_pole_push
+            self.requested_pole_push = 0
+            session.push_pole(direction)
+
         if self.requested_jog:
             direction, self.requested_jog = self.requested_jog, 0
             session.jog(direction)
@@ -380,12 +469,103 @@ def update_overlay(viewer, session: DemoSession, message: str | None) -> bool:
     return True
 
 
+
+# VISUAL_GUIDES_V1: 3D graphics only, physics unchanged.
+def draw_visual_guides(viewer, session, mujoco):
+    scn = viewer.user_scn
+    scn.ngeom = 0
+    eye = np.eye(3).reshape(-1)
+
+    def sphere(pos, rgba, radius=0.013):
+        if scn.ngeom >= scn.maxgeom:
+            return
+        geom = scn.geoms[scn.ngeom]
+        mujoco.mjv_initGeom(
+            geom, mujoco.mjtGeom.mjGEOM_SPHERE,
+            [radius, 0, 0], pos, eye, rgba
+        )
+        scn.ngeom += 1
+
+    def connector(start, end, rgba, kind, width):
+        if scn.ngeom >= scn.maxgeom:
+            return
+        geom = scn.geoms[scn.ngeom]
+        mujoco.mjv_initGeom(
+            geom, kind, [0.005, 0.005, 0.005],
+            [0, 0, 0], eye, rgba
+        )
+        mujoco.mjv_connector(
+            geom, kind, width, start, end
+        )
+        scn.ngeom += 1
+
+    # Display cart position and target in every mode.
+    # Target tracking works only in LQR mode.
+    x = float(session.env.state().cart_position_meters)
+    target = float(session.target_cart_position_meters)
+    lqr_active = session.mode == MODE_LQR
+
+    cyan = [0.08, 0.72, 1.0, 1.0]
+    green = (
+        [0.10, 0.95, 0.36, 1.0]
+        if lqr_active else [0.40, 0.70, 0.40, 0.65]
+    )
+
+    # Blue: actual cart position.
+    sphere([x, -0.15, 0.15], cyan, 0.017)
+
+    # Green: requested target position.
+    sphere([target, -0.20, 0.15], green, 0.020)
+
+    connector(
+        [x, -0.15, -0.025],
+        [x, -0.15, 0.15],
+        cyan, mujoco.mjtGeom.mjGEOM_LINE, 3.0
+    )
+
+    connector(
+        [target, -0.20, -0.025],
+        [target, -0.20, 0.15],
+        green, mujoco.mjtGeom.mjGEOM_LINE, 4.0
+    )
+
+    # Arrow from actual cart position toward target.
+    if lqr_active and abs(target - x) > 0.015:
+        connector(
+            [x, -0.18, 0.075],
+            [target, -0.18, 0.075],
+            green, mujoco.mjtGeom.mjGEOM_ARROW, 0.009
+        )
+
+    # Orange force arrow, displayed for 0.8 seconds.
+    if time.perf_counter() < getattr(
+        session, "_pole_push_visual_until", 0.0
+    ):
+        # TIP_ARROW_FIX_V1: visualization near tip; force is still at COM.
+        pivot = session.env.data.xpos[session._pole_body_id]
+        tip_id = session.env.model.geom("pole_tip_disk").id
+        tip = session.env.data.geom_xpos[tip_id]
+        marker = pivot + 0.85 * (tip - pivot)
+        start = [float(marker[0]), float(marker[1]) - 0.09, float(marker[2])]
+        end = [
+            start[0] + session._pole_push_direction * 0.16,
+            start[1],
+            start[2]
+        ]
+
+        connector(
+            start, end, [1.0, 0.30, 0.10, 1.0],
+            mujoco.mjtGeom.mjGEOM_ARROW, 0.012
+        )
+
+
 def main() -> None:
     """Open the viewer and run the demo until the window closes."""
     parser = argparse.ArgumentParser(
         description="Presentation demo: switch STOP / LQR / RL live and jog the cart.",
         epilog=(
-            "Keys: 1 STOP, 2 LQR, 3 RL, Left/Right arrow jog the cart, "
+            "Keys: 1 STOP, 2 LQR, 3 RL, Left/Right target, C center, "
+            "A/D push pole, J/L jog motor, "
             "R reset hanging, U reset near upright, Space pause."
         ),
     )
@@ -422,7 +602,12 @@ def main() -> None:
                     message, message_until = text, time.perf_counter() + 2.0
                 if not controls.paused:
                     session.step()
+                draw_visual_guides(viewer, session, mujoco)
             viewer.sync()
+            # Undo MuJoCo's built-in A/D visualization toggles.
+            with viewer.lock():
+                viewer.opt.flags[mujoco.mjtVisFlag.mjVIS_AUTOCONNECT] = 0
+                viewer.opt.flags[mujoco.mjtVisFlag.mjVIS_STATIC] = 1
 
             now = time.perf_counter()
             if now > message_until:
