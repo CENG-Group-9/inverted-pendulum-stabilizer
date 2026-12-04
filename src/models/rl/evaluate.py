@@ -4,9 +4,9 @@ Run from ``src/models``::
 
     python -m rl.evaluate                      # ten episodes, printed results
     python -m rl.evaluate --render             # watch it in the MuJoCo viewer
-    python -m rl.evaluate --episodes 20 --randomize-friction
+    python -m rl.evaluate --episodes 20 --randomize-physics
 
-Evaluation uses the nominal friction unless ``--randomize-friction`` is given,
+Evaluation uses the nominal physics unless ``--randomize-physics`` is given,
 and the policy always acts deterministically.
 """
 
@@ -21,6 +21,8 @@ import mujoco.viewer
 from stable_baselines3 import PPO, SAC
 from stable_baselines3.common.base_class import BaseAlgorithm
 
+from rl.policy_io import load_policy_weights
+from rl.wrappers import LqrCatchWrapper, RlCatchWrapper
 from simulation import params
 from simulation.env import CartPoleEnv
 
@@ -121,7 +123,8 @@ def run_viewer(environment: CartPoleEnv, model: BaseAlgorithm, seed: int) -> Non
     episode = 0
     control_period_seconds = 1.0 / params.CONTROL_FREQUENCY_HERTZ
 
-    with mujoco.viewer.launch_passive(environment.model, environment.data) as viewer:
+    rig = environment.unwrapped
+    with mujoco.viewer.launch_passive(rig.model, rig.data) as viewer:
         next_step_time = time.perf_counter()
         while viewer.is_running():
             if policy_run.done:
@@ -136,6 +139,14 @@ def run_viewer(environment: CartPoleEnv, model: BaseAlgorithm, seed: int) -> Non
 
             next_step_time += control_period_seconds
             time.sleep(max(0.0, next_step_time - time.perf_counter()))
+
+
+def load_policy(
+    algorithm: type[BaseAlgorithm], model_path: Path, environment
+) -> BaseAlgorithm:
+    """Build a model for ``environment`` and load the saved policy weights."""
+    model = algorithm("MlpPolicy", environment, device="cpu")
+    return load_policy_weights(model, model_path)
 
 
 def main() -> None:
@@ -166,9 +177,26 @@ def main() -> None:
         help="first episode seed (default: 0)",
     )
     parser.add_argument(
+        "--randomize-physics",
         "--randomize-friction",
+        dest="randomize_physics",
         action="store_true",
-        help="draw a new friction configuration on every episode",
+        help="draw new rig physics and sensor errors on every episode",
+    )
+    parser.add_argument(
+        "--task",
+        choices=("plain", "hybrid", "rl_catch"),
+        default="plain",
+        help=(
+            "hybrid: LQR takes over near upright; rl_catch: the --balance-policy takes "
+            "over near upright (default: plain)"
+        ),
+    )
+    parser.add_argument(
+        "--balance-policy",
+        type=Path,
+        default=None,
+        help="saved balance policy that catches the pole for --task rl_catch",
     )
     parser.add_argument(
         "--render",
@@ -185,8 +213,14 @@ def main() -> None:
         raise SystemExit(f"policy not found: {arguments.model_path}")
 
     algorithm = PPO if arguments.algorithm == "ppo" else SAC
-    model = algorithm.load(arguments.model_path, device="cpu")
-    environment = CartPoleEnv(randomize_friction=arguments.randomize_friction)
+    environment = CartPoleEnv(randomize_physics=arguments.randomize_physics)
+    if arguments.task == "hybrid":
+        environment = LqrCatchWrapper(environment)
+    if arguments.task == "rl_catch":
+        if arguments.balance_policy is None:
+            raise SystemExit("--task rl_catch needs --balance-policy")
+        environment = RlCatchWrapper(environment, str(arguments.balance_policy))
+    model = load_policy(algorithm, arguments.model_path, environment)
 
     if arguments.render:
         run_viewer(environment, model, seed=arguments.seed)
