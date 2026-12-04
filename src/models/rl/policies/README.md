@@ -1,13 +1,14 @@
 # Trained RL policies
 
 Two PPO policies (Stable-Baselines3 zip files, default `MlpPolicy`) trained on the
-hardware model in `src/models/simulation` with randomized physics. Together they swing
-the pole up from hanging and hold it upright; no LQR is involved.
+hardware model in `src/models/simulation` with randomized physics (50 cm 40 g rod, no
+tip disk). Together they swing the pole up from hanging and hold it upright; no LQR is
+involved.
 
 | File | Job | Trained with |
 |---|---|---|
-| `balance_ppo.zip` | Holds the pole upright | `--task balance --algorithm ppo --timesteps 3000000` |
-| `swingup_ppo.zip` | Swings the pole up and hands it to the balance policy | `--task rl_catch --balance-policy balance_ppo.zip --initial-policy <shaped v2 best> --timesteps 6000000` (best evaluation checkpoint) |
+| `balance_ppo.zip` | Holds the pole upright | `--task balance --algorithm ppo --initial-policy <previous balance_ppo.zip> --timesteps 3000000` (best evaluation checkpoint, after 125k steps; later checkpoints evaluated worse) |
+| `swingup_ppo.zip` | Swings the pole up and hands it to the balance policy | `--task rl_catch --balance-policy balance_ppo.zip --initial-policy <previous swingup_ppo.zip> --timesteps 6000000` (best evaluation checkpoint, after 5.5M steps) |
 
 ## Running them
 
@@ -29,34 +30,24 @@ All angles and velocities below are the measured ones.
 Load with `rl.policy_io.load_policy_weights` (`PPO.load` fails on newer torch); the
 rule above is `rl.wrappers.RlCatchWrapper`.
 
-## Results in simulation (1 December 2026)
+## Results in simulation (4 December 2026)
 
 Watch or re-run them from `src/models`:
 
     python -m rl.evaluate --task rl_catch --model-path rl/policies/swingup_ppo.zip         --balance-policy rl/policies/balance_ppo.zip --episodes 20 [--randomize-physics] [--render]
 
-
 Success means the pole is within 10 deg of upright for the last 5 s of a 15 s episode.
+Swing-up from hanging + balance, randomized physics, seeds 0-159:
 
-| Test | Nominal physics | Randomized physics |
-|---|---|---|
-| Balance from +-5 deg | 20/20 | 40/40 |
-| Balance from +-10 deg | 0/20 (track limit) | 6/40 |
-| Swing-up from hanging + balance | 20/20, upright after 4.6 s | 26/40 |
+| Controller | Success | Reached upright | Track limit hits |
+|---|---|---|---|
+| These RL policies | 86/160 | 114/160 | 10 |
+| Previous RL policies (trained for the old rod with the tip disk) | 54/160 | 156/160 | 70 |
+| LQR (`lqr/lqr.py`) | 135/160 | 146/160 | 0 |
 
-Both policies were trained with pivot dry friction drawn from 0.001-0.008 N m. Most
-randomized failures above come from the top of that range: a stiff pivot lets the pole
-stick a few degrees off upright. `simulation/params.py` now draws 0.001-0.005 N m, an
-estimate from the parts (KFL08 contact seals, E6B2 encoder at most 0.98 mN m), not a
-measurement. With that range (randomized physics, seeds as listed):
-
-| Swing-up from hanging + balance | Seeds 0-159 | Seeds 240-559 |
-|---|---|---|
-| These RL policies | 136/160 | 265/320 |
-| LQR (`lqr/lqr.py`) | 124/160 | not run |
-
-Retraining the swing-up policy on the narrower range (two seeds, 6M steps each) did not
-beat these policies, so they stay.
+With nominal physics the RL policies hold the pole in 2/2 episodes, upright after 3.7 s.
+The final checkpoints of both trainings did worse than the best evaluation checkpoints
+(at most 88/160 and 0/2 nominal), so the best evaluation checkpoints are kept.
 
 ## On the ESP32
 
