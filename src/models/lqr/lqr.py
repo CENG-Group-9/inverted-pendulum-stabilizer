@@ -4,12 +4,15 @@ Based on Ahmet Burak's lqr-burak controller, adapted to the hardware model
 (pole assembly, reflected drive inertia, motor limit, latency, sensor model).
 
 The controller has two phases:
-1. Energy-based swing-up (Astrom-Furuta) with cart centering while the pole is
-   far from upright.
+1. Energy-based swing-up: the cart speed is steered toward a reference that
+   pumps the pole energy to its target, with weak cart centering.
 2. Discrete-time LQR around upright on the state
    ``[cart_position, cart_velocity, pole_angle, pole_angular_velocity]``,
    augmented with the commands still in flight, so that the control latency
    is part of the design.
+
+A rail guard runs before both phases and brakes the cart at full force when it
+is heading for the end of the rail faster than it can stop.
 
 The model is the exact linearization of the MuJoCo rig: the cart translates
 with its mass plus the reflected drive inertia (the slide armature), and the
@@ -62,26 +65,28 @@ class LqrConfig:
     force_cost: float = 0.2
     # Anti-windup bound on the cart position integral, in meter-seconds.
     cart_position_integral_limit_meter_seconds: float = 0.2
-    # LQR takes over inside the catch angle on the stable manifold (rate = -manifold * angle).
+    # LQR takes over inside the catch angle when the cart can follow the pole.
     switch_to_lqr_angle_radians: float = 0.627
     switch_to_swing_up_angle_radians: float = math.radians(45.0)
-    catch_manifold_band_radians_per_second: float = 1.4024
-    catch_max_cart_speed_meters_per_second: float = 0.4521
-    catch_max_cart_offset_meters: float = 0.3
-    # Swing-up: pole energy normalized by its upright value, pumped with a bounded acceleration.
-    swing_up_energy_gain: float = 100
-    swing_up_max_energy_acceleration: float = 2.5004
-    swing_up_energy_target: float = 0.0631
-    swing_up_centering_position_gain: float = 2.2317
-    swing_up_centering_velocity_gain: float = 0.3989
-    swing_up_kick_acceleration: float = 2.0
-    # Gain of the tanh that turns angular velocity times cos(angle) into a pump direction.
-    swing_up_energy_direction_gain_seconds_per_radian: float = 10.0
-    # Extra centering gain at the rail, scaled by (|x| / travel limit) squared.
-    swing_up_rail_centering_gain: float = 25.0
-    # The kick applies when the pole hangs slower than this speed and beyond this angle.
-    swing_up_kick_max_angular_speed_radians_per_second: float = 0.05
-    swing_up_kick_min_angle_radians: float = math.pi / 2.0
+    # Catch needs the speed the cart must reach and its landing point inside these
+    # fractions of the motor no-load speed and of the cart travel.
+    catch_speed_fraction: float = 0.85
+    catch_travel_fraction: float = 0.85
+    # Swing-up: cart speed reference from the pole energy (normalized by its upright value).
+    swing_up_energy_target: float = 0.16
+    swing_up_energy_speed_gain_meters_per_second: float = 3.0
+    # Lead of the angular velocity in the pump direction sin(angle) + lead * velocity * cos(angle).
+    swing_up_angular_velocity_lead_seconds: float = 0.05
+    swing_up_centering_gain_per_second: float = 2.5
+    swing_up_speed_limit_meters_per_second: float = 0.55
+    swing_up_speed_tracking_gain_per_second: float = 15.0
+    # Hanging this still (speed, angle) the cart starts moving away from the nearer rail.
+    swing_up_still_angular_speed_radians_per_second: float = 0.05
+    swing_up_still_angle_radians: float = 2.9
+    # Rail guard: brake when position + stopping distance would pass the guard position.
+    rail_guard_braking_deceleration_meters_per_second_squared: float = 4.0
+    rail_guard_reaction_time_seconds: float = 0.02
+    rail_guard_position_meters: float = 0.33
     # Share of the nominal cart friction that is fed forward (above 1: friction is an estimate).
     friction_compensation_fraction: float = 2.0717
     # Speed below which the dry friction compensation follows the requested force.
@@ -116,6 +121,14 @@ class RigModel:
     def total_translating_mass_kilograms(self) -> float:
         """Mass the cart force accelerates when the pole is held still."""
         return self.translating_mass_kilograms + self.pole_mass_kilograms
+
+
+def pole_effective_length_meters(model: RigModel) -> float:
+    """Length I / (m*l) of the equivalent simple pendulum (cart acceleration to angle)."""
+    return (
+        model.pole_inertia_about_pivot_kilogram_square_meters
+        / model.pole_mass_moment_kilogram_meters
+    )
 
 
 def catch_manifold_rate_per_second(model: RigModel) -> float:
@@ -329,7 +342,7 @@ def physical_gain_table(
 
 
 class LqrSwingUpController:
-    """Combined energy-based swing-up and LQR stabilizing controller."""
+    """Combined swing-up and LQR stabilizing controller with a rail guard."""
 
     def __init__(
         self,
@@ -342,6 +355,7 @@ class LqrSwingUpController:
         self._gains, _ = solve_lqr(self._config, physics)
         self._model = rig_model(physics)
         self._manifold_rate_per_second = catch_manifold_rate_per_second(self._model)
+        self._effective_length_meters = pole_effective_length_meters(self._model)
         self._lqr_active = False
         self._position_integral_meter_seconds = 0.0
         self._previous_forces_newtons = self._empty_force_queue()
@@ -379,6 +393,11 @@ class LqrSwingUpController:
                 params.CART_CENTER_TRAVEL_LIMIT_METERS,
             )
         )
+        guard_force = self._rail_guard_force_newtons(state)
+        if guard_force is not None:
+            self._lqr_active = False
+            self._push_force(guard_force)
+            return guard_force
         wrapped_angle = wrap_angle_radians(state.pole_angle_radians)
         plant_error = np.array(
             [
@@ -413,11 +432,7 @@ class LqrSwingUpController:
         design_force = float(
             np.clip(raw_force, -params.MAX_FORCE_NEWTONS, params.MAX_FORCE_NEWTONS)
         )
-        # With latency 0 the queue is empty and there is nothing to shift.
-        if self._previous_forces_newtons:
-            # Newest first: the last entry is the one reaching the plant next.
-            self._previous_forces_newtons.appendleft(design_force)
-            self._previous_forces_newtons.pop()
+        self._push_force(design_force)
         return float(
             np.clip(
                 design_force + self._friction_compensation_newtons(state, design_force),
@@ -451,15 +466,48 @@ class LqrSwingUpController:
         )
 
     def _can_catch(self, plant_error: np.ndarray) -> bool:
-        """Whether LQR can catch the pole: slow cart, pole on the stable manifold."""
+        """Whether LQR can catch the pole: the cart can reach the speed and place it needs."""
         angle = plant_error[2]
-        manifold_distance = plant_error[3] + self._manifold_rate_per_second * angle
+        manifold_rate = self._manifold_rate_per_second
+        needed_cart_speed = plant_error[1] + self._effective_length_meters * (
+            plant_error[3] + manifold_rate * angle
+        )
+        landing_position = plant_error[0] + needed_cart_speed / manifold_rate
+        speed_limit = (
+            self._config.catch_speed_fraction * params.MOTOR_NO_LOAD_CART_SPEED_METERS_PER_SECOND
+        )
+        travel_limit = (
+            self._config.catch_travel_fraction * params.CART_CENTER_TRAVEL_LIMIT_METERS
+        )
         return (
             abs(angle) <= self._config.switch_to_lqr_angle_radians
-            and abs(manifold_distance) <= self._config.catch_manifold_band_radians_per_second
-            and abs(plant_error[1]) <= self._config.catch_max_cart_speed_meters_per_second
-            and abs(plant_error[0]) <= self._config.catch_max_cart_offset_meters
+            and abs(needed_cart_speed) < speed_limit
+            and abs(landing_position) < travel_limit
         )
+
+    def _rail_guard_force_newtons(self, state: CartPoleState) -> float | None:
+        """Full braking force when the cart heads for the rail end too fast, else ``None``."""
+        config = self._config
+        position = state.cart_position_meters
+        velocity = state.cart_velocity_meters_per_second
+        stopping_distance = (
+            velocity**2 / (2.0 * config.rail_guard_braking_deceleration_meters_per_second_squared)
+            + abs(velocity) * config.rail_guard_reaction_time_seconds
+        )
+        if (
+            position * velocity > 0.0
+            and abs(position) + stopping_distance > config.rail_guard_position_meters
+        ):
+            return -math.copysign(params.MAX_FORCE_NEWTONS, velocity)
+        return None
+
+    def _push_force(self, design_force_newtons: float) -> None:
+        """Store the design force as the newest command in flight."""
+        # With latency 0 the queue is empty and there is nothing to shift.
+        if self._previous_forces_newtons:
+            # Newest first: the last entry is the one reaching the plant next.
+            self._previous_forces_newtons.appendleft(design_force_newtons)
+            self._previous_forces_newtons.pop()
 
     def _empty_force_queue(self) -> deque[float]:
         """Queue of commands in flight, all zero."""
@@ -493,50 +541,41 @@ class LqrSwingUpController:
         wrapped_angle: float,
         target_cart_position_meters: float,
     ) -> float:
-        """Energy pumping, kick and cart centering as a force in newtons."""
+        """Force that tracks the cart speed reference of the energy pump."""
+        config = self._config
         angular_velocity = state.pole_angular_velocity_radians_per_second
+        velocity = state.cart_velocity_meters_per_second
         inertia = self._model.pole_inertia_about_pivot_kilogram_square_meters
         normalized_energy = (
             0.5 * inertia * angular_velocity**2
             + self._potential_energy_scale * (math.cos(wrapped_angle) - 1.0)
         ) / self._potential_energy_scale
-        energy_error = normalized_energy - self._config.swing_up_energy_target
-
-        # Pump energy when swinging; break symmetry if hanging nearly motionless.
-        swing_indicator = angular_velocity * math.cos(wrapped_angle)
-        is_hanging_still = (
-            abs(angular_velocity) < self._config.swing_up_kick_max_angular_speed_radians_per_second
-            and abs(wrapped_angle) > self._config.swing_up_kick_min_angle_radians
-        )
-        if is_hanging_still:
-            kick_direction = 1.0 if wrapped_angle >= 0.0 else -1.0
-            energy_acceleration = kick_direction * self._config.swing_up_kick_acceleration
+        speed_limit = config.swing_up_speed_limit_meters_per_second
+        if (
+            abs(angular_velocity) < config.swing_up_still_angular_speed_radians_per_second
+            and abs(wrapped_angle) > config.swing_up_still_angle_radians
+        ):
+            away_from_rail = -1.0 if state.cart_position_meters > 0.0 else 1.0
+            reference_speed = away_from_rail * 0.5 * speed_limit
         else:
-            energy_acceleration = float(
+            position_error = state.cart_position_meters - target_cart_position_meters
+            pump_direction = math.sin(wrapped_angle) + (
+                config.swing_up_angular_velocity_lead_seconds
+                * angular_velocity
+                * math.cos(wrapped_angle)
+            )
+            reference_speed = float(
                 np.clip(
-                    self._config.swing_up_energy_gain
-                    * energy_error
-                    * math.tanh(
-                        self._config.swing_up_energy_direction_gain_seconds_per_radian
-                        * swing_indicator
-                    ),
-                    -self._config.swing_up_max_energy_acceleration,
-                    self._config.swing_up_max_energy_acceleration,
+                    config.swing_up_energy_speed_gain_meters_per_second
+                    * (normalized_energy - config.swing_up_energy_target)
+                    * pump_direction
+                    - config.swing_up_centering_gain_per_second * position_error,
+                    -speed_limit,
+                    speed_limit,
                 )
             )
-
-        position_error = state.cart_position_meters - target_cart_position_meters
-        rail_fraction = (
-            abs(state.cart_position_meters) / params.CART_CENTER_TRAVEL_LIMIT_METERS
+        return (
+            self._model.total_translating_mass_kilograms
+            * config.swing_up_speed_tracking_gain_per_second
+            * (reference_speed - velocity)
         )
-        centering_acceleration = (
-            -(
-                self._config.swing_up_centering_position_gain
-                + self._config.swing_up_rail_centering_gain * rail_fraction**2
-            )
-            * position_error
-            - self._config.swing_up_centering_velocity_gain
-            * state.cart_velocity_meters_per_second
-        )
-        desired_acceleration = energy_acceleration + centering_acceleration
-        return self._model.total_translating_mass_kilograms * desired_acceleration

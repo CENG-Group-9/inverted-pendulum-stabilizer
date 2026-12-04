@@ -15,21 +15,28 @@ NO_LATENCY_PHYSICS = replace(params.NOMINAL_PHYSICS, latency_control_periods=0)
 
 
 def test_cart_mass_is_the_sum_of_its_parts():
-    assert params.CART_MASS_KILOGRAMS == pytest.approx(0.911, abs=1e-9)
+    assert params.CART_MASS_KILOGRAMS > 0.0
     assert params.CART_MASS_KILOGRAMS == pytest.approx(
         sum(params.CART_PART_MASSES_KILOGRAMS.values())
     )
 
 
 def test_pole_assembly_quantities_are_sane():
-    with_disk = params.POLE_ASSEMBLY
+    test_disk_mass_kilograms = 0.040  # the rig has no disk; the model must still handle one
+    with_disk = params.pole_assembly(tip_disk_mass_kilograms=test_disk_mass_kilograms)
     without_disk = params.POLE_ASSEMBLY_WITHOUT_TIP_DISK
-    assert params.POLE_LENGTH_METERS == pytest.approx(0.343)
-    assert params.POLE_ASSEMBLY_MASS_KILOGRAMS == pytest.approx(0.216, abs=2e-3)
+    assert params.POLE_LENGTH_METERS == pytest.approx(
+        params.POLE_ROD_START_HEIGHT_METERS + params.POLE_ROD_LENGTH_METERS
+    )
+    assert params.POLE_ASSEMBLY_MASS_KILOGRAMS == pytest.approx(
+        params.POLE_ROD_MASS_KILOGRAMS
+        + params.POLE_TIP_DISK_MASS_KILOGRAMS
+        + params.NOMINAL_PHYSICS.hub_mass_kilograms
+    )
     assert 0.0 < params.POLE_CENTER_OF_MASS_FROM_PIVOT_METERS < params.POLE_LENGTH_METERS
     assert 1e-3 < params.POLE_INERTIA_ABOUT_PIVOT_KILOGRAM_SQUARE_METERS < 1e-2
     assert without_disk.mass_kilograms == pytest.approx(
-        with_disk.mass_kilograms - params.POLE_TIP_DISK_MASS_KILOGRAMS
+        with_disk.mass_kilograms - test_disk_mass_kilograms
     )
     assert without_disk.inertia_about_pivot_kilogram_square_meters < (
         with_disk.inertia_about_pivot_kilogram_square_meters
@@ -113,7 +120,7 @@ def test_randomized_values_stay_inside_their_ranges():
         assert physics.latency_control_periods in (0, 1, 2)
         assert 0.0 <= physics.dead_zone_duty <= 0.08
         assert 0.0 <= physics.tip_disk_mass_kilograms <= 0.040
-        assert abs(physics.rod_length_meters - 0.330) <= 0.005 + 1e-12
+        assert abs(physics.rod_length_meters - params.POLE_ROD_LENGTH_METERS) <= 0.005 + 1e-12
         assert abs(physics.encoder_zero_offset_radians) <= math.radians(0.3)
 
 

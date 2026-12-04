@@ -11,12 +11,15 @@ import pytest
 from lqr.lqr import (
     LqrConfig,
     LqrSwingUpController,
+    catch_manifold_rate_per_second,
     compute_discrete_system,
     compute_latency_system,
     compute_linearized_system,
     compute_lqr_gains,
     physical_gain_table,
+    pole_effective_length_meters,
     pole_moment_of_inertia_about_center,
+    rig_model,
 )
 from simulation import params
 from simulation.env import CartPoleEnv, CartPoleState, wrap_angle_radians
@@ -272,7 +275,7 @@ def test_dead_zone_lift_moves_small_commands_past_the_driver_dead_zone() -> None
     assert unlifted == pytest.approx(plain)
 
 
-def test_catch_requires_angle_manifold_cart_speed_and_cart_offset() -> None:
+def test_catch_requires_angle_reachable_cart_speed_and_landing_point() -> None:
     """Each catch condition alone keeps the controller in swing-up when violated."""
     config = LqrConfig()
     on_manifold = _state(0.0, 0.0, 0.1, -0.5)
@@ -280,14 +283,114 @@ def test_catch_requires_angle_manifold_cart_speed_and_cart_offset() -> None:
     too_tilted = config.switch_to_lqr_angle_radians + 0.01
     state = _state(0.0, 0.0, too_tilted, -3.0)
     assert not _is_active_after(LqrSwingUpController(), state)
+    # Falling away: the cart would have to run faster than the motor allows.
     falling_away = _state(0.0, 0.0, 0.1, 3.0)
     assert not _is_active_after(LqrSwingUpController(), falling_away)
-    fast = config.catch_max_cart_speed_meters_per_second + 0.05
-    assert not _is_active_after(LqrSwingUpController(), _state(0.0, fast, 0.1, -0.5))
-    offset = config.catch_max_cart_offset_meters + 0.05
-    away = _state(offset, 0.0, 0.1, -0.5)
+    speed_limit = (
+        config.catch_speed_fraction * params.MOTOR_NO_LOAD_CART_SPEED_METERS_PER_SECOND
+    )
+    assert _is_active_after(LqrSwingUpController(), _state(0.0, 0.9 * speed_limit, 0.0, 0.0))
+    assert not _is_active_after(LqrSwingUpController(), _state(0.0, 1.1 * speed_limit, 0.0, 0.0))
+    # Slow cart close to the rail end: the landing point is outside the travel fraction.
+    travel_limit = config.catch_travel_fraction * params.CART_CENTER_TRAVEL_LIMIT_METERS
+    away = _state(travel_limit + 0.005, 0.0, 0.1, -0.5)
     assert not _is_active_after(LqrSwingUpController(), away)
-    assert _is_active_after(LqrSwingUpController(), away, target_meters=offset)
+    assert _is_active_after(LqrSwingUpController(), away, target_meters=away.cart_position_meters)
+
+
+def test_catch_landing_point_includes_the_speed_the_pole_needs() -> None:
+    """The landing point is the position plus need / manifold rate, not the position alone."""
+    controller = LqrSwingUpController()
+    rate = catch_manifold_rate_per_second(rig_model())
+    length = pole_effective_length_meters(rig_model())
+    angle = 0.1
+    angular_velocity = -rate * angle + 0.4
+    need = length * 0.4
+    margin = 0.01
+    travel_limit = LqrConfig().catch_travel_fraction * params.CART_CENTER_TRAVEL_LIMIT_METERS
+    inside = _state(travel_limit - need / rate - margin, 0.0, angle, angular_velocity)
+    outside = _state(travel_limit - need / rate + margin, 0.0, angle, angular_velocity)
+    assert _is_active_after(controller, inside)
+    assert not _is_active_after(LqrSwingUpController(), outside)
+
+
+def _expected_swing_up_force_newtons(state: CartPoleState) -> float:
+    """The swing-up law written out from the design model, saturated like the controller."""
+    config = LqrConfig()
+    model = rig_model()
+    inertia = model.pole_inertia_about_pivot_kilogram_square_meters
+    energy_scale = model.pole_mass_moment_kilogram_meters * params.GRAVITY_METERS_PER_SECOND_SQUARED
+    angle = wrap_angle_radians(state.pole_angle_radians)
+    angular_velocity = state.pole_angular_velocity_radians_per_second
+    energy = (
+        0.5 * inertia * angular_velocity**2 + energy_scale * (math.cos(angle) - 1.0)
+    ) / energy_scale
+    limit = config.swing_up_speed_limit_meters_per_second
+    if abs(angular_velocity) < 0.05 and abs(angle) > 2.9:
+        reference = (-1.0 if state.cart_position_meters > 0.0 else 1.0) * 0.5 * limit
+    else:
+        pump = 3.0 * (energy - 0.16) * (
+            math.sin(angle) + 0.05 * angular_velocity * math.cos(angle)
+        )
+        reference = min(max(pump - 2.5 * state.cart_position_meters, -limit), limit)
+    force = (
+        model.total_translating_mass_kilograms
+        * 15.0
+        * (reference - state.cart_velocity_meters_per_second)
+    )
+    return min(max(force, -params.MAX_FORCE_NEWTONS), params.MAX_FORCE_NEWTONS)
+
+
+@pytest.mark.parametrize(
+    "state",
+    [
+        _state(0.1, 0.0, math.pi, 0.0),
+        _state(-0.1, 0.0, -math.pi + 0.01, 0.01),
+        _state(0.0, 0.0, 2.0, 1.5),
+        _state(0.05, 0.1, -2.5, -2.0),
+        _state(-0.1, -0.2, 1.2, 3.0),
+        _state(0.1, 0.3, math.pi, 0.2),
+    ],
+)
+def test_swing_up_force_follows_the_speed_reference_law(state: CartPoleState) -> None:
+    assert _design_force_newtons(state) == pytest.approx(
+        _expected_swing_up_force_newtons(state), rel=1e-9, abs=1e-9
+    )
+
+
+def test_hanging_still_starts_moving_away_from_the_nearer_rail() -> None:
+    right = _design_force_newtons(_state(0.1, 0.0, math.pi, 0.0))
+    left = _design_force_newtons(_state(-0.1, 0.0, math.pi, 0.0))
+    assert right < 0.0 < left
+
+
+def test_rail_guard_brakes_at_full_force_in_every_phase() -> None:
+    """Heading for the rail end faster than the cart can stop gives full opposing force."""
+    fmax = params.MAX_FORCE_NEWTONS
+    # Stopping distance at 0.3 m/s is 0.01125 + 0.006 m, so 0.32 m is past the 0.33 m guard.
+    for sign in (1.0, -1.0):
+        controller = LqrSwingUpController()
+        assert _is_active_after(controller, _state(0.0, 0.0, 0.1, -0.5))
+        state = _state(sign * 0.32, sign * 0.3, 0.05, 0.0)
+        # Friction feed-forward is absent: the force is exactly the limit, not clipped to it.
+        force = controller.force_newtons(state)
+        assert force == -sign * fmax
+        assert not controller.is_lqr_active
+        assert controller._previous_forces_newtons[0] == -sign * fmax
+    swing_up_phase = LqrSwingUpController().force_newtons(_state(0.32, 0.3, math.pi, 1.0))
+    assert swing_up_phase == -fmax
+
+
+def test_rail_guard_stays_out_of_the_way_otherwise() -> None:
+    # Moving toward the middle, standing still, or still far enough from the guard position.
+    for state in (
+        _state(0.32, -0.3, math.pi, 1.0),
+        _state(0.32, 0.0, math.pi, 1.0),
+        _state(0.2, 0.3, math.pi, 1.0),
+    ):
+        assert _design_force_newtons(state) == pytest.approx(
+            _expected_swing_up_force_newtons(state), rel=1e-9, abs=1e-9
+        )
 
 
 def test_lqr_releases_beyond_45_degrees_and_keeps_hysteresis_between() -> None:

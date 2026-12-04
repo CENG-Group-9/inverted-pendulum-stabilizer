@@ -4,16 +4,25 @@
 
   Names below are the macros of this file without the LQR_ prefix. Units are SI: meters,
   seconds, radians, newtons. Pole angle 0 is upright and pi is hanging down. Positive force
-  pushes the cart toward positive position. Fs is CONTROL_FREQUENCY_HERTZ. Run steps 1 to 7
+  pushes the cart toward positive position. Fs is CONTROL_FREQUENCY_HERTZ. Run steps 0 to 7
   once per control period, in this order (step 3 is 3a or 3b), with the measured cart
   position x (m), cart velocity x_dot (m/s), pole angle theta (rad), pole angular velocity
   theta_dot (rad/s) and the requested cart target (m, default 0). All maths is plain real
-  arithmetic; float is enough, but the swing-up energy needs cos() and tanh().
+  arithmetic; float is enough, but the swing-up energy needs sin() and cos().
 
   Persistent state, reset to the values below at the start of every episode:
     lqr_active = false          position_integral = 0.0 (meter-seconds)
     previous_forces[0..N-1] = 0.0 (newtons), N = LATENCY_CONTROL_PERIODS, index 0 is newest.
     With N = 0 the queue is empty and steps 3a and 5 skip it.
+
+  0. Rail guard (first, in every phase).
+     stop = x_dot^2 / (2 * RAIL_GUARD_BRAKING_DECELERATION_METERS_PER_SECOND_SQUARED)
+            + |x_dot| * RAIL_GUARD_REACTION_TIME_SECONDS
+     If x * x_dot > 0 and |x| + stop > RAIL_GUARD_POSITION_METERS (x is the raw position,
+     not x_error): set lqr_active = false, design_force = -copysign(MAX_FORCE_NEWTONS, x_dot),
+     store design_force in the queue as in step 5, and return design_force / MAX_FORCE_NEWTONS
+     as the command. The guard adds no friction feed-forward and no dead-zone lift, and it
+     changes neither the position integral nor the later steps.
 
   1. Wrap the angle and clamp the target.
      theta = floored_mod(theta + pi, 2 * pi) - pi, so theta is in [-pi, pi). Floored means
@@ -26,12 +35,14 @@
      The catch test is not made in that step, so swing-up runs for the rest of it.
      If not lqr_active: set lqr_active = true and position_integral = 0.0 when all hold:
        |theta| <= SWITCH_TO_LQR_ANGLE_RADIANS
-       |theta_dot + CATCH_MANIFOLD_RATE_PER_SECOND * theta|
-           <= CATCH_MANIFOLD_BAND_RADIANS_PER_SECOND
-       |x_dot| <= CATCH_MAX_CART_SPEED_METERS_PER_SECOND
-       |x_error| <= CATCH_MAX_CART_OFFSET_METERS
-     CATCH_MANIFOLD_RATE_PER_SECOND = sqrt(m*l*g / I) is the rate of the upright saddle, so
-     the second line keeps the pole near the stable manifold theta_dot = -rate * theta.
+       |need| < CATCH_SPEED_FRACTION * MOTOR_NO_LOAD_CART_SPEED_METERS_PER_SECOND
+       |x_error + need / CATCH_MANIFOLD_RATE_PER_SECOND|
+           < CATCH_TRAVEL_FRACTION * CART_TRAVEL_LIMIT_METERS
+     with s = theta_dot + CATCH_MANIFOLD_RATE_PER_SECOND * theta and
+     need = x_dot + POLE_EFFECTIVE_LENGTH_METERS * s. CATCH_MANIFOLD_RATE_PER_SECOND =
+     sqrt(m*l*g / I) is the rate of the upright saddle and POLE_EFFECTIVE_LENGTH_METERS =
+     I / (m*l). need is the cart speed that brings the pole onto its stable manifold, and
+     need / rate is how far the cart still travels while it does so.
      The integral is zeroed only on catch, never on release.
 
   3a. Raw design force, phase LQR (lqr_active is true).
@@ -55,24 +66,19 @@
          potential_scale = POLE_MASS_MOMENT_KILOGRAM_METERS * GRAVITY_METERS_PER_SECOND_SQUARED.
      normalized_energy = (0.5 * I * theta_dot^2 + potential_scale * (cos(theta) - 1))
                          / potential_scale
-     energy_error = normalized_energy - SWING_UP_ENERGY_TARGET
-     swing_indicator = theta_dot * cos(theta)
-     Kick: if |theta_dot| < SWING_UP_KICK_MAX_ANGULAR_SPEED_RADIANS_PER_SECOND and
-           |theta| > SWING_UP_KICK_MIN_ANGLE_RADIANS then
-         pump_acceleration = (theta >= 0 ? +1 : -1) * SWING_UP_KICK_ACCELERATION
+     If |theta_dot| < SWING_UP_STILL_ANGULAR_SPEED_RADIANS_PER_SECOND and
+        |theta| > SWING_UP_STILL_ANGLE_RADIANS (hanging still), move away from the nearer rail:
+         reference_speed = (x > 0 ? -1 : +1) * 0.5 * SWING_UP_SPEED_LIMIT_METERS_PER_SECOND
      else
-         pump_acceleration = clamp(SWING_UP_ENERGY_GAIN * energy_error
-                                   * tanh(SWING_UP_ENERGY_DIRECTION_GAIN_SECONDS_PER_RADIAN
-                                          * swing_indicator),
-                                   -SWING_UP_MAX_ENERGY_ACCELERATION,
-                                   +SWING_UP_MAX_ENERGY_ACCELERATION)
-     Centering uses the raw x (not x_error) for the rail fraction:
-     rail_fraction = |x| / CART_TRAVEL_LIMIT_METERS
-     centering_acceleration = -(SWING_UP_CENTERING_POSITION_GAIN
-                                + SWING_UP_RAIL_CENTERING_GAIN * rail_fraction^2) * x_error
-                              - SWING_UP_CENTERING_VELOCITY_GAIN * x_dot
-     raw_force = TOTAL_TRANSLATING_MASS_KILOGRAMS
-                 * (pump_acceleration + centering_acceleration)
+         reference_speed = clamp(SWING_UP_ENERGY_SPEED_GAIN_METERS_PER_SECOND
+                                 * (normalized_energy - SWING_UP_ENERGY_TARGET)
+                                 * (sin(theta) + SWING_UP_ANGULAR_VELOCITY_LEAD_SECONDS
+                                                 * theta_dot * cos(theta))
+                                 - SWING_UP_CENTERING_GAIN_PER_SECOND * x_error,
+                                 -SWING_UP_SPEED_LIMIT_METERS_PER_SECOND,
+                                 +SWING_UP_SPEED_LIMIT_METERS_PER_SECOND)
+     raw_force = TOTAL_TRANSLATING_MASS_KILOGRAMS * SWING_UP_SPEED_TRACKING_GAIN_PER_SECOND
+                 * (reference_speed - x_dot)
      (that mass is the cart plus reflected drive inertia plus the pole mass.)
 
   4. Saturate the design force.
@@ -107,13 +113,13 @@
 #ifndef BALERION_LQR_GAINS_H
 #define BALERION_LQR_GAINS_H
 
-#define LQR_CART_POSITION_NEWTONS_PER_METER (-39.6400382f)
-#define LQR_CART_VELOCITY_NEWTONS_PER_METER_PER_SECOND (-47.822719f)
-#define LQR_POLE_ANGLE_NEWTONS_PER_RADIAN (-317.037347f)
-#define LQR_POLE_ANGULAR_VELOCITY_NEWTONS_PER_RADIAN_PER_SECOND (-47.529319f)
-#define LQR_CART_POSITION_INTEGRAL_NEWTONS_PER_METER_SECOND (-4.91181613f)
-#define LQR_PREVIOUS_FORCE_1_NEWTONS_PER_NEWTON (0.0944841862f)
-#define LQR_PREVIOUS_FORCE_2_NEWTONS_PER_NEWTON (0.0988497385f)
+#define LQR_CART_POSITION_NEWTONS_PER_METER (-39.5615567f)
+#define LQR_CART_VELOCITY_NEWTONS_PER_METER_PER_SECOND (-47.4038071f)
+#define LQR_POLE_ANGLE_NEWTONS_PER_RADIAN (-302.439865f)
+#define LQR_POLE_ANGULAR_VELOCITY_NEWTONS_PER_RADIAN_PER_SECOND (-46.5623346f)
+#define LQR_CART_POSITION_INTEGRAL_NEWTONS_PER_METER_SECOND (-4.90809556f)
+#define LQR_PREVIOUS_FORCE_1_NEWTONS_PER_NEWTON (0.0959775342f)
+#define LQR_PREVIOUS_FORCE_2_NEWTONS_PER_NEWTON (0.100453639f)
 #define LQR_MAX_FORCE_NEWTONS (24.6467997f)
 #define LQR_CONTROL_FREQUENCY_HERTZ (200.0f)
 #define LQR_CART_POSITION_COST (247.096f)
@@ -125,32 +131,34 @@
 #define LQR_CART_POSITION_INTEGRAL_LIMIT_METER_SECONDS (0.2f)
 #define LQR_SWITCH_TO_LQR_ANGLE_RADIANS (0.627f)
 #define LQR_SWITCH_TO_SWING_UP_ANGLE_RADIANS (0.785398163f)
-#define LQR_CATCH_MANIFOLD_BAND_RADIANS_PER_SECOND (1.4024f)
-#define LQR_CATCH_MAX_CART_SPEED_METERS_PER_SECOND (0.4521f)
-#define LQR_CATCH_MAX_CART_OFFSET_METERS (0.3f)
-#define LQR_SWING_UP_ENERGY_GAIN (100.0f)
-#define LQR_SWING_UP_MAX_ENERGY_ACCELERATION (2.5004f)
-#define LQR_SWING_UP_ENERGY_TARGET (0.0631f)
-#define LQR_SWING_UP_CENTERING_POSITION_GAIN (2.2317f)
-#define LQR_SWING_UP_CENTERING_VELOCITY_GAIN (0.3989f)
-#define LQR_SWING_UP_KICK_ACCELERATION (2.0f)
-#define LQR_SWING_UP_ENERGY_DIRECTION_GAIN_SECONDS_PER_RADIAN (10.0f)
-#define LQR_SWING_UP_RAIL_CENTERING_GAIN (25.0f)
-#define LQR_SWING_UP_KICK_MAX_ANGULAR_SPEED_RADIANS_PER_SECOND (0.05f)
-#define LQR_SWING_UP_KICK_MIN_ANGLE_RADIANS (1.57079633f)
+#define LQR_CATCH_SPEED_FRACTION (0.85f)
+#define LQR_CATCH_TRAVEL_FRACTION (0.85f)
+#define LQR_SWING_UP_ENERGY_TARGET (0.16f)
+#define LQR_SWING_UP_ENERGY_SPEED_GAIN_METERS_PER_SECOND (3.0f)
+#define LQR_SWING_UP_ANGULAR_VELOCITY_LEAD_SECONDS (0.05f)
+#define LQR_SWING_UP_CENTERING_GAIN_PER_SECOND (2.5f)
+#define LQR_SWING_UP_SPEED_LIMIT_METERS_PER_SECOND (0.55f)
+#define LQR_SWING_UP_SPEED_TRACKING_GAIN_PER_SECOND (15.0f)
+#define LQR_SWING_UP_STILL_ANGULAR_SPEED_RADIANS_PER_SECOND (0.05f)
+#define LQR_SWING_UP_STILL_ANGLE_RADIANS (2.9f)
+#define LQR_RAIL_GUARD_BRAKING_DECELERATION_METERS_PER_SECOND_SQUARED (4.0f)
+#define LQR_RAIL_GUARD_REACTION_TIME_SECONDS (0.02f)
+#define LQR_RAIL_GUARD_POSITION_METERS (0.33f)
 #define LQR_FRICTION_COMPENSATION_FRACTION (2.0717f)
 #define LQR_FRICTION_COMPENSATION_SPEED_METERS_PER_SECOND (0.02f)
 #define LQR_FRICTION_COMPENSATION_FORCE_RAMP_NEWTONS (1.0f)
 #define LQR_DEAD_ZONE_COMPENSATION_DUTY (0.0125f)
 #define LQR_LATENCY_CONTROL_PERIODS (2)
-#define LQR_TRANSLATING_MASS_KILOGRAMS (5.19194091f)
-#define LQR_TOTAL_TRANSLATING_MASS_KILOGRAMS (5.40813334f)
-#define LQR_POLE_MASS_MOMENT_KILOGRAM_METERS (0.0169692528f)
-#define LQR_POLE_INERTIA_ABOUT_PIVOT_KILOGRAM_SQUARE_METERS (0.00516962366f)
-#define LQR_CATCH_MANIFOLD_RATE_PER_SECOND (5.67461497f)
+#define LQR_TRANSLATING_MASS_KILOGRAMS (4.48094091f)
+#define LQR_TOTAL_TRANSLATING_MASS_KILOGRAMS (4.52094091f)
+#define LQR_POLE_MASS_MOMENT_KILOGRAM_METERS (0.01f)
+#define LQR_POLE_INERTIA_ABOUT_PIVOT_KILOGRAM_SQUARE_METERS (0.00333372333f)
+#define LQR_CATCH_MANIFOLD_RATE_PER_SECOND (5.42462506f)
+#define LQR_POLE_EFFECTIVE_LENGTH_METERS (0.333372333f)
+#define LQR_MOTOR_NO_LOAD_CART_SPEED_METERS_PER_SECOND (0.666666667f)
 #define LQR_CART_DRY_FRICTION_NEWTONS (1.5f)
 #define LQR_CART_VISCOUS_FRICTION_NEWTON_SECONDS_PER_METER (2.0f)
-#define LQR_CART_TRAVEL_LIMIT_METERS (0.4f)
+#define LQR_CART_TRAVEL_LIMIT_METERS (0.3565f)
 #define LQR_GRAVITY_METERS_PER_SECOND_SQUARED (9.81f)
 
 #endif /* BALERION_LQR_GAINS_H */

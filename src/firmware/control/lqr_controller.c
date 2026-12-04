@@ -32,18 +32,26 @@ static float wrap_angle_radians(float angle_radians)
     return shifted - kPi;
 }
 
+/* The cart must reach the speed that puts the pole on its stable manifold, and land inside
+ * the travel while doing so. */
 static int can_catch(const PendulumState *measured_state, float wrapped_angle_radians,
                      float position_error_meters)
 {
+    const float cart_speed_meters_per_second = measured_state->cart_velocity_meters_per_second;
     const float manifold_distance_radians_per_second =
         measured_state->pole_angular_velocity_radians_per_second
         + LQR_CATCH_MANIFOLD_RATE_PER_SECOND * wrapped_angle_radians;
+    const float needed_cart_speed_meters_per_second =
+        cart_speed_meters_per_second
+        + LQR_POLE_EFFECTIVE_LENGTH_METERS * manifold_distance_radians_per_second;
+    const float landing_position_meters =
+        position_error_meters
+        + needed_cart_speed_meters_per_second / LQR_CATCH_MANIFOLD_RATE_PER_SECOND;
     return fabsf(wrapped_angle_radians) <= LQR_SWITCH_TO_LQR_ANGLE_RADIANS
-           && fabsf(manifold_distance_radians_per_second)
-                  <= LQR_CATCH_MANIFOLD_BAND_RADIANS_PER_SECOND
-           && fabsf(measured_state->cart_velocity_meters_per_second)
-                  <= LQR_CATCH_MAX_CART_SPEED_METERS_PER_SECOND
-           && fabsf(position_error_meters) <= LQR_CATCH_MAX_CART_OFFSET_METERS;
+           && fabsf(needed_cart_speed_meters_per_second)
+                  < LQR_CATCH_SPEED_FRACTION * LQR_MOTOR_NO_LOAD_CART_SPEED_METERS_PER_SECOND
+           && fabsf(landing_position_meters)
+                  < LQR_CATCH_TRAVEL_FRACTION * LQR_CART_TRAVEL_LIMIT_METERS;
 }
 
 /* Feedback force of the LQR phase; the position integral is the value from before this step. */
@@ -65,7 +73,7 @@ static float lqr_force_newtons(const LqrControllerState *controller,
     return -feedback_sum;
 }
 
-/* Energy pumping, kick and cart centering as a force in newtons. */
+/* Force that tracks the cart speed reference of the energy pump. */
 static float swing_up_force_newtons(const PendulumState *measured_state,
                                     float wrapped_angle_radians, float position_error_meters)
 {
@@ -79,32 +87,56 @@ static float swing_up_force_newtons(const PendulumState *measured_state,
              * pole_angular_velocity_radians_per_second * pole_angular_velocity_radians_per_second
          + potential_energy_scale * (cosine - 1.0f))
         / potential_energy_scale;
-    const float energy_error = normalized_energy - LQR_SWING_UP_ENERGY_TARGET;
-    const float swing_indicator = pole_angular_velocity_radians_per_second * cosine;
     const int is_hanging_still =
         fabsf(pole_angular_velocity_radians_per_second)
-            < LQR_SWING_UP_KICK_MAX_ANGULAR_SPEED_RADIANS_PER_SECOND
-        && fabsf(wrapped_angle_radians) > LQR_SWING_UP_KICK_MIN_ANGLE_RADIANS;
-    float pump_acceleration;
-    float rail_fraction;
-    float centering_acceleration;
+            < LQR_SWING_UP_STILL_ANGULAR_SPEED_RADIANS_PER_SECOND
+        && fabsf(wrapped_angle_radians) > LQR_SWING_UP_STILL_ANGLE_RADIANS;
+    float reference_speed_meters_per_second;
     if (is_hanging_still) {
-        pump_acceleration = (wrapped_angle_radians >= 0.0f ? 1.0f : -1.0f)
-                            * LQR_SWING_UP_KICK_ACCELERATION;
+        reference_speed_meters_per_second =
+            (measured_state->cart_position_meters > 0.0f ? -1.0f : 1.0f) * 0.5f
+            * LQR_SWING_UP_SPEED_LIMIT_METERS_PER_SECOND;
     } else {
-        pump_acceleration = clamp_symmetric(
-            LQR_SWING_UP_ENERGY_GAIN * energy_error
-                * tanhf(LQR_SWING_UP_ENERGY_DIRECTION_GAIN_SECONDS_PER_RADIAN * swing_indicator),
-            LQR_SWING_UP_MAX_ENERGY_ACCELERATION);
+        const float pump_direction =
+            sinf(wrapped_angle_radians)
+            + LQR_SWING_UP_ANGULAR_VELOCITY_LEAD_SECONDS
+                  * pole_angular_velocity_radians_per_second * cosine;
+        reference_speed_meters_per_second = clamp_symmetric(
+            LQR_SWING_UP_ENERGY_SPEED_GAIN_METERS_PER_SECOND
+                    * (normalized_energy - LQR_SWING_UP_ENERGY_TARGET) * pump_direction
+                - LQR_SWING_UP_CENTERING_GAIN_PER_SECOND * position_error_meters,
+            LQR_SWING_UP_SPEED_LIMIT_METERS_PER_SECOND);
     }
-    /* The rail fraction uses the raw position, not the error to the target. */
-    rail_fraction = fabsf(measured_state->cart_position_meters) / LQR_CART_TRAVEL_LIMIT_METERS;
-    centering_acceleration =
-        -(LQR_SWING_UP_CENTERING_POSITION_GAIN
-          + LQR_SWING_UP_RAIL_CENTERING_GAIN * rail_fraction * rail_fraction)
-            * position_error_meters
-        - LQR_SWING_UP_CENTERING_VELOCITY_GAIN * measured_state->cart_velocity_meters_per_second;
-    return LQR_TOTAL_TRANSLATING_MASS_KILOGRAMS * (pump_acceleration + centering_acceleration);
+    return LQR_TOTAL_TRANSLATING_MASS_KILOGRAMS * LQR_SWING_UP_SPEED_TRACKING_GAIN_PER_SECOND
+           * (reference_speed_meters_per_second - measured_state->cart_velocity_meters_per_second);
+}
+
+/* Newest first: the oldest entry is dropped, the design force enters at index 0. */
+static void push_previous_force(LqrControllerState *controller, float design_force_newtons)
+{
+    int queue_index;
+    for (queue_index = LQR_LATENCY_CONTROL_PERIODS - 1; queue_index > 0; --queue_index) {
+        controller->previous_forces_newtons[queue_index] =
+            controller->previous_forces_newtons[queue_index - 1];
+    }
+    controller->previous_forces_newtons[0] = design_force_newtons;
+}
+
+/* Returns 1 and the full braking force when the cart heads for the rail end too fast. */
+static int rail_guard_force_newtons(const PendulumState *measured_state, float *force_newtons)
+{
+    const float position_meters = measured_state->cart_position_meters;
+    const float speed_meters_per_second = measured_state->cart_velocity_meters_per_second;
+    const float stopping_distance_meters =
+        speed_meters_per_second * speed_meters_per_second
+            / (2.0f * LQR_RAIL_GUARD_BRAKING_DECELERATION_METERS_PER_SECOND_SQUARED)
+        + fabsf(speed_meters_per_second) * LQR_RAIL_GUARD_REACTION_TIME_SECONDS;
+    if (position_meters * speed_meters_per_second > 0.0f
+        && fabsf(position_meters) + stopping_distance_meters > LQR_RAIL_GUARD_POSITION_METERS) {
+        *force_newtons = -copysignf(LQR_MAX_FORCE_NEWTONS, speed_meters_per_second);
+        return 1;
+    }
+    return 0;
 }
 
 /* Feed forward the cart friction; near standstill follow the requested push. */
@@ -145,7 +177,13 @@ float lqr_controller_step(LqrControllerState *controller, const PendulumState *m
     float design_force_newtons;
     float force_newtons;
     float command;
-    int queue_index;
+    float guard_force_newtons;
+
+    if (rail_guard_force_newtons(measured_state, &guard_force_newtons)) {
+        controller->is_lqr_active = 0;
+        push_previous_force(controller, guard_force_newtons);
+        return clamp_symmetric(guard_force_newtons / LQR_MAX_FORCE_NEWTONS, 1.0f);
+    }
 
     if (controller->is_lqr_active) {
         if (fabsf(wrapped_angle_radians) > LQR_SWITCH_TO_SWING_UP_ANGLE_RADIANS) {
@@ -169,12 +207,7 @@ float lqr_controller_step(LqrControllerState *controller, const PendulumState *m
     }
     design_force_newtons = clamp_symmetric(raw_force_newtons, LQR_MAX_FORCE_NEWTONS);
 
-    /* Newest first: the oldest entry is dropped, the design force enters at index 0. */
-    for (queue_index = LQR_LATENCY_CONTROL_PERIODS - 1; queue_index > 0; --queue_index) {
-        controller->previous_forces_newtons[queue_index] =
-            controller->previous_forces_newtons[queue_index - 1];
-    }
-    controller->previous_forces_newtons[0] = design_force_newtons;
+    push_previous_force(controller, design_force_newtons);
 
     force_newtons = clamp_symmetric(
         design_force_newtons + friction_compensation_newtons(measured_state, design_force_newtons),

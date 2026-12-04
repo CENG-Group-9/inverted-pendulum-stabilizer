@@ -87,7 +87,7 @@ def test_every_config_field_and_the_manifold_rate_are_exported() -> None:
     for field in dataclasses.fields(LqrConfig):
         assert field.name in names, field.name
     assert "catch_manifold_rate_per_second" in names
-    assert math.isclose(names["catch_manifold_rate_per_second"], 5.67461497, rel_tol=1e-6)
+    assert math.isclose(names["catch_manifold_rate_per_second"], 5.42462506, rel_tol=1e-6)
 
 
 def test_integer_settings_are_exported_as_integers() -> None:

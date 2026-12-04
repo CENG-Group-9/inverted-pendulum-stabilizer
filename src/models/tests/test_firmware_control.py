@@ -303,6 +303,53 @@ def test_c_lqr_matches_python_on_a_recorded_swing_up(firmware: ctypes.CDLL) -> N
     assert c_phases == phases
 
 
+def _random_controller_states(count: int) -> list[CartPoleState]:
+    """States over the swing-up, catch and rail guard regions, fixed seed."""
+    generator = np.random.default_rng(7)
+    limit = params.CART_CENTER_TRAVEL_LIMIT_METERS
+    states = []
+    for _ in range(count):
+        near_upright = generator.random() < 0.4
+        spread = 0.8 if near_upright else math.pi
+        angle = generator.uniform(-spread, spread)
+        states.append(
+            CartPoleState(
+                cart_position_meters=float(generator.uniform(-limit, limit)),
+                pole_angle_radians=float(angle),
+                cart_velocity_meters_per_second=float(generator.uniform(-0.7, 0.7)),
+                pole_angular_velocity_radians_per_second=float(generator.uniform(-6.0, 6.0)),
+            )
+        )
+    return states
+
+
+def test_c_lqr_matches_python_on_single_states_over_every_region(firmware: ctypes.CDLL) -> None:
+    """Swing-up, catch and rail guard agree for fresh controllers on scattered states."""
+    states = _random_controller_states(600)
+    # Hanging still, on both sides of the rail middle.
+    for position in (-0.1, 0.1):
+        states.append(CartPoleState(position, math.pi, 0.0, 0.0))
+        states.append(CartPoleState(position, -math.pi + 0.02, 0.0, 0.02))
+    guard_commands = 0
+    caught = 0
+    for state in states:
+        python_controller = LqrSwingUpController()
+        python_command = python_controller.force_command(state)
+        controller = LqrControllerState()
+        firmware.lqr_controller_reset(ctypes.byref(controller))
+        c_state = _to_c_state(state)
+        c_command = firmware.lqr_controller_step(ctypes.byref(controller), ctypes.byref(c_state))
+        assert abs(c_command - python_command) < COMMAND_TOLERANCE, state
+        assert bool(controller.is_lqr_active) == python_controller.is_lqr_active, state
+        assert list(controller.previous_forces_newtons) == pytest.approx(
+            list(python_controller._previous_forces_newtons), abs=1e-3
+        )
+        guard_commands += int(abs(python_command) == 1.0 and not python_controller.is_lqr_active)
+        caught += int(python_controller.is_lqr_active)
+    assert guard_commands > 0
+    assert caught > 0
+
+
 def test_c_lqr_reset_restores_the_start_state(firmware: ctypes.CDLL) -> None:
     states, _, _ = _record_python_episode(seed=1)
     controller = LqrControllerState()
