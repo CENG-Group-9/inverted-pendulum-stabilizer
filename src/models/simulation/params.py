@@ -46,14 +46,14 @@ CART_MASS_KILOGRAMS = sum(CART_PART_MASSES_KILOGRAMS.values())
 # The pole assembly turns about the shaft axis; heights are measured from it,
 # along the rod, with +z pointing up when the pole is upright.
 POLE_RADIUS_METERS = 0.003  # drawing Rev.A, aluminum rod diameter 6 mm
-POLE_ROD_LENGTH_METERS = 0.330  # drawing Rev.A
+POLE_ROD_LENGTH_METERS = 0.500  # 50 cm rod
 POLE_ROD_START_HEIGHT_METERS = 0.013  # rod inserted about 15 mm into the hub
-POLE_DENSITY_KILOGRAMS_PER_CUBIC_METER = 2700.0  # aluminum
+POLE_ROD_MASS_KILOGRAMS = 0.040  # 40 g rod
 POLE_HUB_MASS_KILOGRAMS = 0.060  # drawing Rev.A, aluminum block
 POLE_HUB_WIDTH_METERS = 0.030  # across the rod, drawing Rev.A
 POLE_HUB_HEIGHT_METERS = 0.040  # along the rod, drawing Rev.A
 POLE_HUB_CENTER_HEIGHT_METERS = 0.008  # drawing Rev.A
-POLE_TIP_DISK_MASS_KILOGRAMS = 0.035  # seller listing, optional 60x4 mm disk
+POLE_TIP_DISK_MASS_KILOGRAMS = 0.0  # no tip weight
 POLE_TIP_DISK_RADIUS_METERS = 0.030  # drawing Rev.A
 POLE_TIP_DISK_THICKNESS_METERS = 0.004  # drawing Rev.A
 POLE_SHAFT_MASS_KILOGRAMS = 0.059  # 8x150 steel shaft, datasheet
@@ -95,10 +95,7 @@ def pole_assembly(
 ) -> PoleAssembly:
     """Mass, center of mass and inertia of the pole assembly about the pivot."""
     rod_mass_kilograms = (
-        math.pi
-        * POLE_RADIUS_METERS**2
-        * rod_length_meters
-        * POLE_DENSITY_KILOGRAMS_PER_CUBIC_METER
+        POLE_ROD_MASS_KILOGRAMS * rod_length_meters / POLE_ROD_LENGTH_METERS
     )
     rod_center_meters = POLE_ROD_START_HEIGHT_METERS + rod_length_meters / 2
     tip_height_meters = POLE_ROD_START_HEIGHT_METERS + rod_length_meters
@@ -319,8 +316,8 @@ CART_MASS_SCALE_RANGE = UniformRange(0.8, 1.4)
 DRIVE_REFLECTED_MASS_RANGE_KILOGRAMS = UniformRange(1.0, 7.0)  # rotor inertia unmeasured
 MOTOR_STALL_FORCE_SCALE_RANGE = UniformRange(0.75, 1.25)
 MOTOR_NO_LOAD_SPEED_SCALE_RANGE = UniformRange(0.85, 1.10)  # battery, unit spread
-# The tip disk stays on: without it the rig barely balances.
-TIP_DISK_MASS_RANGE_KILOGRAMS = UniformRange(0.030, 0.040)
+# No tip disk is installed on the physical pole.
+TIP_DISK_MASS_RANGE_KILOGRAMS = UniformRange(0.0, 0.0)
 ROD_LENGTH_OFFSET_RANGE_METERS = UniformRange(-0.005, 0.005)
 HUB_MASS_SCALE_RANGE = UniformRange(0.8, 1.2)
 LATENCY_CONTROL_PERIODS_CHOICES = (0, 1, 2)
