@@ -469,3 +469,19 @@ def test_lqr_balances_one_randomized_rig() -> None:
     )
     assert reason == "time_limit"
     assert abs(wrap_angle_radians(final_state.pole_angle_radians)) < math.radians(3.0)
+
+
+@pytest.mark.parametrize(
+    "invalid_setting",
+    [
+        {"pole_angle_cost": -1.0},
+        {"force_cost": 0.0},
+        {"latency_control_periods": -1},
+        {"switch_to_lqr_angle_radians": math.radians(50.0)},
+        {"friction_compensation_force_ramp_newtons": 0.0},
+        {"dead_zone_compensation_duty": 1.0},
+    ],
+)
+def test_config_rejects_invalid_settings(invalid_setting: dict[str, float]) -> None:
+    with pytest.raises(ValueError):
+        LqrConfig(**invalid_setting)

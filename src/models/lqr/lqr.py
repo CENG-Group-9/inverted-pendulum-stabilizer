@@ -99,6 +99,27 @@ class LqrConfig:
     # Design latency: one period above the nominal one, as margin for 0 to 2.
     latency_control_periods: int = 2
 
+    def __post_init__(self) -> None:
+        state_costs = (
+            self.cart_position_cost,
+            self.cart_velocity_cost,
+            self.pole_angle_cost,
+            self.pole_angular_velocity_cost,
+            self.cart_position_integral_cost,
+        )
+        if min(state_costs) < 0.0:
+            raise ValueError("state costs must not be negative")
+        if self.force_cost <= 0.0:
+            raise ValueError("force_cost must be positive")
+        if self.latency_control_periods < 0:
+            raise ValueError("latency_control_periods must not be negative")
+        if self.switch_to_lqr_angle_radians >= self.switch_to_swing_up_angle_radians:
+            raise ValueError("switch_to_lqr angle must be smaller than switch_to_swing_up angle")
+        if self.friction_compensation_force_ramp_newtons <= 0.0:
+            raise ValueError("friction_compensation_force_ramp_newtons must be positive")
+        if not 0.0 <= self.dead_zone_compensation_duty < 1.0:
+            raise ValueError("dead_zone_compensation_duty must be in [0, 1)")
+
 
 @dataclass(frozen=True)
 class RigModel:
