@@ -651,6 +651,6 @@ class CartPoleEnv(gym.Env):
         self._model.geom_pos[self._rod_geom_id][2] = rod_start + pole.rod_length_meters / 2
         self._model.geom_pos[self._tip_disk_geom_id][2] = pole.tip_height_meters
         # A removed disk is drawn fully transparent.
-        disk_alpha = 1.0 if tip_disk_mass_kilograms > 0.0 else 0.0
+        disk_alpha = 0.0
         self._model.geom_rgba[self._tip_disk_geom_id] = self._tip_disk_color
         self._model.geom_rgba[self._tip_disk_geom_id][3] = disk_alpha
