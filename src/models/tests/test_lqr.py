@@ -492,3 +492,20 @@ def test_nominal_gains_tolerate_motor_force_spread() -> None:
     lowest, highest = force_gain_margin(compute_lqr_gains())
     assert lowest < params.MOTOR_STALL_FORCE_SCALE_RANGE.lowest
     assert highest > params.MOTOR_STALL_FORCE_SCALE_RANGE.highest
+
+
+def test_nominal_gains_stay_stable_on_extreme_rigs() -> None:
+    gains = compute_lqr_gains()
+    nominal = params.NOMINAL_PHYSICS
+    drive_range = params.DRIVE_REFLECTED_MASS_RANGE_KILOGRAMS
+    cart_scale_range = params.CART_MASS_SCALE_RANGE
+    for drive_mass in (drive_range.lowest, drive_range.highest):
+        for cart_scale in (cart_scale_range.lowest, cart_scale_range.highest):
+            rig = replace(
+                nominal,
+                drive_reflected_mass_kilograms=drive_mass,
+                cart_mass_kilograms=nominal.cart_mass_kilograms * cart_scale,
+            )
+            lowest, highest = force_gain_margin(gains, physics=rig)
+            assert lowest < params.MOTOR_STALL_FORCE_SCALE_RANGE.lowest
+            assert highest > params.MOTOR_STALL_FORCE_SCALE_RANGE.highest
