@@ -300,13 +300,20 @@ class CartPoleEnv(gym.Env):
 
         * ``pole_angle_radians``
         * ``cart_position_meters``
+        * ``pole_angular_velocity_radians_per_second`` (default 0)
+        * ``cart_velocity_meters_per_second`` (default 0)
         """
         super().reset(seed=seed)
         mujoco.mj_resetData(self._model, self._data)
         self._apply_physics(self._sample_physics())
 
         options = {} if options is None else options
-        unknown_options = set(options) - {"pole_angle_radians", "cart_position_meters"}
+        unknown_options = set(options) - {
+            "pole_angle_radians",
+            "cart_position_meters",
+            "pole_angular_velocity_radians_per_second",
+            "cart_velocity_meters_per_second",
+        }
         if unknown_options:
             raise ValueError(f"unknown reset options: {sorted(unknown_options)}")
 
@@ -324,6 +331,12 @@ class CartPoleEnv(gym.Env):
 
         self._data.qpos[self._cart_position_address] = float(cart_position_meters)
         self._data.qpos[self._pole_angle_address] = float(pole_angle_radians)
+        self._data.qvel[self._cart_velocity_address] = float(
+            options.get("cart_velocity_meters_per_second", 0.0)
+        )
+        self._data.qvel[self._pole_velocity_address] = float(
+            options.get("pole_angular_velocity_radians_per_second", 0.0)
+        )
         mujoco.mj_forward(self._model, self._data)
 
         self._elapsed_control_steps = 0
@@ -411,7 +424,11 @@ class CartPoleEnv(gym.Env):
         )
 
     def _start_measurement(self) -> None:
-        """Take the first sensor reading of an episode; velocities start at zero."""
+        """Take the first sensor reading of an episode.
+
+        The velocity estimates start at the true start velocities (zero unless a
+        reset option sets them), as if the filter had been running already.
+        """
         state = self.state()
         self._previous_cart_counts = self._cart_counts(state.cart_position_meters)
         self._previous_pole_counts = self._pole_counts(state.pole_angle_radians, 0.0)
@@ -422,8 +439,10 @@ class CartPoleEnv(gym.Env):
             pole_angle_radians=(
                 self._previous_pole_counts * params.SENSOR_POLE_ANGLE_RESOLUTION_RADIANS
             ),
-            cart_velocity_meters_per_second=0.0,
-            pole_angular_velocity_radians_per_second=0.0,
+            cart_velocity_meters_per_second=state.cart_velocity_meters_per_second,
+            pole_angular_velocity_radians_per_second=(
+                state.pole_angular_velocity_radians_per_second
+            ),
         )
 
     def _update_measurement(self, state: CartPoleState) -> None:

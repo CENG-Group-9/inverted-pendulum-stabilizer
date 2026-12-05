@@ -34,7 +34,9 @@ Sensor pipeline. It is identical to the measurement code of simulation/env.py
 
 VELOCITY_FILTER_SMOOTHING = T / (T + tau) with T = CONTROL_PERIOD_SECONDS and
 tau = 1 / (2 * pi * VELOCITY_FILTER_CUTOFF_HERTZ). The first sample of an episode only
-sets the previous counts and reports zero velocities. TRAVEL_LIMIT_METERS is the cart
+sets the previous counts and reports zero velocities (the simulator instead reports the
+start velocities when a reset option sets them, which only balance training does, as
+if the filter had been running already). TRAVEL_LIMIT_METERS is the cart
 centre travel at which the simulation ends an episode (strictly greater than).
 """
 

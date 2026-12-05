@@ -35,9 +35,17 @@ NEAR_UPRIGHT_START_PROBABILITY = 0.3
 NEAR_UPRIGHT_START_ANGLE_RADIANS = 0.25
 NEAR_UPRIGHT_START_CART_METERS = 0.1
 
-BALANCE_START_ANGLE_RADIANS = 0.26  # about 15 deg either side
-BALANCE_START_CART_METERS = 0.1
+# Balance episodes start where the swing-up hands over (see RlCatchWrapper):
+# inside its angle and angular-speed gate, with the cart moving.
+BALANCE_START_ANGLE_RADIANS = 0.15
+BALANCE_START_ANGULAR_SPEED_RADIANS_PER_SECOND = 2.0
+BALANCE_START_CART_METERS = 0.15
+BALANCE_START_CART_SPEED_METERS_PER_SECOND = 0.5
 BALANCE_FALL_ANGLE_RADIANS = 0.52  # about 30 deg: the episode ends past this
+# Reward lost when a balance episode ends early (pole fell or track end). About the
+# discounted value of balancing on (gamma 0.999); without it longer training drifts
+# the cart into the track end.
+BALANCE_TERMINATION_PENALTY = 1000.0
 # Weight of the previous command in the filter; 0.5 is about a 22 Hz cutoff at 200 Hz.
 ACTION_SMOOTHING_PREVIOUS_WEIGHT = 0.5
 
@@ -137,6 +145,18 @@ class BalanceWrapper(gym.Wrapper):
                 "cart_position_meters": float(
                     generator.uniform(-BALANCE_START_CART_METERS, BALANCE_START_CART_METERS)
                 ),
+                "pole_angular_velocity_radians_per_second": float(
+                    generator.uniform(
+                        -BALANCE_START_ANGULAR_SPEED_RADIANS_PER_SECOND,
+                        BALANCE_START_ANGULAR_SPEED_RADIANS_PER_SECOND,
+                    )
+                ),
+                "cart_velocity_meters_per_second": float(
+                    generator.uniform(
+                        -BALANCE_START_CART_SPEED_METERS_PER_SECOND,
+                        BALANCE_START_CART_SPEED_METERS_PER_SECOND,
+                    )
+                ),
             }
         return self.env.reset(seed=seed, options=options)
 
@@ -154,6 +174,8 @@ class BalanceWrapper(gym.Wrapper):
             terminated = True
             info["termination_reason"] = "pole_fell"
         reward = shaped_reward(state, self._smoothed_command)
+        if terminated:
+            reward -= BALANCE_TERMINATION_PENALTY
         return observation, reward, terminated, truncated, info
 
 
