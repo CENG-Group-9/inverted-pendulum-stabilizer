@@ -2,7 +2,7 @@
 
 #include <unity.h>
 
-#include "safety.h"
+#include "state.h"
 
 using pendulum::firmware::SafetyFault;
 using pendulum::firmware::SafetyInput;

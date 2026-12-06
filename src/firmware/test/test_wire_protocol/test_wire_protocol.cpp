@@ -3,7 +3,7 @@
 
 #include <unity.h>
 
-#include "wire_protocol.h"
+#include "communication.h"
 
 using namespace pendulum::firmware;
 using namespace pendulum::firmware::protocol;

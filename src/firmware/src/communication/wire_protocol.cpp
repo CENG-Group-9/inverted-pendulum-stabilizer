@@ -1,4 +1,4 @@
-#include "wire_protocol.h"
+#include "communication.h"
 
 #include <cmath>
 #include <cstdio>

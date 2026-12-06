@@ -4,11 +4,9 @@
 #include <cstdint>
 #include <limits>
 
-#include "control_core.h"
-#include "motor_control.h"
+#include "state.h"
+#include "motor.h"
 #include "hardware_constants.h"
-#include "safety.h"
-#include "controllers.h"
 
 // Ayarlanabilir tüm değerler ve güvenlik sınırları sadece burada tanımlanır
 namespace pendulum::firmware::config {

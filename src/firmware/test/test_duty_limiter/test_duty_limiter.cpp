@@ -3,7 +3,7 @@
 
 #include <unity.h>
 
-#include "motor_control.h"
+#include "motor.h"
 
 using pendulum::firmware::DutyLimiter;
 using pendulum::firmware::DutyLimits;

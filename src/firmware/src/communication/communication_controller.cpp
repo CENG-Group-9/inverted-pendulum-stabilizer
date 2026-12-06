@@ -1,4 +1,4 @@
-#include "communication_controller.h"
+#include "communication.h"
 
 
 #include <cstdio>
@@ -13,7 +13,6 @@
 #include "esp_timer.h"
 #include "esp_wifi.h"
 #include "nvs_flash.h"
-#include "wire_protocol.h"
 
 // ==== PcSerialLink (USB seri) ====
 

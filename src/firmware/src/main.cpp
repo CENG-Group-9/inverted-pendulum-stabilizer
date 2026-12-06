@@ -1,17 +1,15 @@
 #include <cstdint>
 
-#include "communication_controller.h"
+#include "communication.h"
 #include "control_config.h"
-#include "controllers.h"
+#include "state.h"
 #include "driver/gpio.h"
 #include "esp_err.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
-#include "motor_controller.h"
-#include "operator_console.h"
+#include "motor.h"
 #include "pin_config.h"
-#include "state_controller.h"
 
 // ==== Durum LED'i (firmware çalışıyor göstergesi) ====
 

@@ -1,4 +1,4 @@
-#include "motor_control.h"
+#include "motor.h"
 
 #include <algorithm>
 #include <cmath>

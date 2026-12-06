@@ -1,4 +1,4 @@
-#include "motor_controller.h"
+#include "motor.h"
 
 
 #include <algorithm>
@@ -6,7 +6,7 @@
 #include <cstdint>
 
 #include "control_config.h"
-#include "control_core.h"
+#include "state.h"
 #include "driver/ledc.h"
 #include "esp_err.h"
 #include "esp_log.h"

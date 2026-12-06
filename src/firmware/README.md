@@ -21,16 +21,17 @@ Pinler: `src/pin_config.h` · ayarlar: `src/control_config.h` · bağlantı şem
                                 PC (USB seri)   mobil (Wi-Fi + WebSocket)
 ```
 
-| Parça | Dosyalar | Görevi |
-|---|---|---|
-| State Controller | `state/state_controller.*` (encoder okuma, state stream, görev), `state/control_core.*` (kontrol adımı + `StateSample`), `state/state_estimation.*` (araba ve sarkaç tracker'ları), `state/safety.*` (`SafetyMonitor`, `ControlSupervisor`), `state/controllers.*` (LQR / jog / sweep) | Encoder'ları okur, durumu hesaplar, güvenlik ve mod kararını verir, denetleyiciyle motor komutunu üretir, hepsini tek bir `StateSample` olarak yayınlar. Motoru doğrudan sürmez. |
-| state stream | `state/state_controller.*` içinde `StateStream` | Her abonenin kendi FreeRTOS kuyruğu var; yayın hiç beklemez, yavaş abone kontrol döngüsünü yavaşlatamaz. |
-| Motor Controller | `motor/motor_controller.*` (BTS7960 sürücüsü + görev), `motor/motor_control.*` (`DutyLimiter`, `MotorCommandGate`) | Örnekteki `motor_enabled` / `target_duty_ratio` değerini rampayla BTS7960'a uygular. 15 ms (3 periyot) örnek gelmezse motoru kendisi kapatır. Uyguladığı duty'yi State Controller'a geri bildirir. |
-| Communication Controller | `communication/communication_controller.*` (PC ve mobil bağlantıları + görev), `communication/wire_protocol.*`, `communication/operator_console.*` (bench konsolu) | Telemetriyi iki tarafa yayınlar, komutları çözüp State Controller'ın kuyruğuna koyar, ack'i komut gerçekten işlendikten sonra state stream'den üretir. |
+Her parçanın tek bir header'ı vardır; kodlar o klasördeki `.cpp` dosyalarındadır:
+
+| Parça | Header | Kod | Görevi |
+|---|---|---|---|
+| State Controller | `state/state.h` | `state_estimation.cpp` (araba ve sarkaç tracker'ları), `safety.cpp` (`SafetyMonitor`, `ControlSupervisor`), `controllers.cpp` (LQR / jog / sweep), `control_core.cpp` (kontrol adımı), `state_controller.cpp` (encoder okuma, `StateStream`, görev) | Encoder'ları okur, durumu hesaplar, güvenlik ve mod kararını verir, denetleyiciyle motor komutunu üretir, hepsini tek bir `StateSample` olarak state stream'e yayınlar. Motoru doğrudan sürmez. |
+| Motor Controller | `motor/motor.h` | `motor_control.cpp` (`DutyLimiter`, `MotorCommandGate`), `motor_controller.cpp` (BTS7960 sürücüsü, görev) | Örnekteki `motor_enabled` / `target_duty_ratio` değerini rampayla BTS7960'a uygular. 15 ms (3 periyot) örnek gelmezse motoru kendisi kapatır. Uyguladığı duty'yi State Controller'a geri bildirir. |
+| Communication Controller | `communication/communication.h` | `wire_protocol.cpp`, `communication_controller.cpp` (PC seri, mobil Wi-Fi/WebSocket, görev), `operator_console.cpp` (bench konsolu) | Telemetriyi iki tarafa yayınlar, komutları çözüp State Controller'ın kuyruğuna koyar, ack'i komut gerçekten işlendikten sonra state stream'den üretir. |
 
 `main.cpp` nesneleri kurar ve görevleri başlatır; durum LED'i de oradadır. Pin, ayar ve donanım sabitleri `src/` kökündedir.
 
-Her `.h`/`.cpp` çifti birbiriyle ilgili birkaç sınıfı `// ==== Sınıf ====` başlıklarıyla ayrılmış bölümlerde tutar. Donanıma dokunan kod (`state_controller`, `motor_controller`, `communication_controller`, `operator_console`) ile saf mantık ayrı dosyalardadır; saf mantık bilgisayarda derlenip test edilir.
+Her header iki bölümdür: üstte donanımdan bağımsız sınıflar, altta `#if defined(ESP_PLATFORM)` içinde FreeRTOS / sürücü / Wi-Fi kullanan sınıflar. Bilgisayardaki testler yalnızca üst bölümü görür. Header ve `.cpp` içinde her sınıf `// ==== Sınıf ====` başlığıyla ayrılmıştır.
 
 Donanımdan bağımsız mantık (`state_estimation`, `safety`, `controllers`, `control_core`, `motor_control`, `wire_protocol`) bilgisayarda test edilir: `pio test -e native`.
 
