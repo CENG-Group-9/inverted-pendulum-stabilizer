@@ -1,0 +1,367 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[margin=2.2cm]{geometry}
+\usepackage{fontspec}
+\setmainfont{DejaVu Serif}
+\setsansfont{DejaVu Sans}
+\setmonofont{DejaVu Sans Mono}[Scale=0.85]
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,fit,calc,backgrounds}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{enumitem}
+\usepackage{titlesec}
+\usepackage{listings}
+\usepackage[colorlinks=true,linkcolor=blue!50!black,urlcolor=blue!50!black]{hyperref}
+
+\definecolor{inbox}{HTML}{E8F1FB}
+\definecolor{inedge}{HTML}{2F6DB5}
+\definecolor{outbox}{HTML}{EAF6EC}
+\definecolor{outedge}{HTML}{2E8B57}
+\definecolor{appbox}{HTML}{F4EEFB}
+\definecolor{appedge}{HTML}{6A3FA0}
+\definecolor{modbox}{HTML}{FFFFFF}
+\definecolor{codebg}{HTML}{F6F6F6}
+
+\setlist{nosep,leftmargin=1.4em}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{0.5em}
+\renewcommand{\arraystretch}{1.25}
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+
+\titleformat{\section}{\Large\bfseries\sffamily}{\thesection}{0.6em}{}
+\titleformat{\subsection}{\large\bfseries\sffamily}{\thesubsection}{0.6em}{}
+
+\lstset{basicstyle=\ttfamily\small,backgroundcolor=\color{codebg},frame=single,
+  rulecolor=\color{black!15},columns=fullflexible,keepspaces=true,
+  xleftmargin=0.4em,xrightmargin=0.4em,aboveskip=0.6em,belowskip=0.6em}
+
+\newcommand{\code}[1]{\texttt{#1}}
+
+\title{\sffamily\bfseries Inverted Pendulum Mobile App\\[0.3em]
+  \large Technical Documentation}
+\author{CSE396 Group 9}
+\date{Branch \code{mobile-mermi}, December 2026}
+
+\begin{document}
+\maketitle
+
+\noindent The mobile app is the phone client of the inverted pendulum rig. It shows a live 3D
+digital twin of the cart and rod, starts and stops balancing, picks the controller and moves the
+cart target with the phone's tilt (gyro) or with buttons. The control loop and all safety limits
+run on the ESP32; the phone only observes and requests. A built-in simulation of the rig lets the
+app run without hardware.
+
+% ---------------------------------------------------------------------------------------------
+\section{System overview}
+
+\begin{center}
+\begin{tikzpicture}[
+  font=\sffamily\small,
+  io/.style={draw, rounded corners=3pt, line width=0.7pt, align=left, inner sep=5pt,
+             text width=4.3cm, font=\sffamily\footnotesize},
+  mod/.style={draw=appedge, fill=modbox, rounded corners=2pt, line width=0.5pt,
+              minimum width=3.6cm, minimum height=0.72cm, align=center, font=\sffamily\footnotesize},
+  arr/.style={-{Stealth[length=2.4mm]}, line width=0.8pt},
+]
+  % Mobile app with its modules
+  \node[mod] (ui) {UI};
+  \node[mod, below=0.22cm of ui] (logic) {Application logic};
+  \node[mod, below=0.22cm of logic] (comm) {Communication};
+  \node[mod, below=0.22cm of comm] (sim) {Simulation};
+  \node[mod, above=0.22cm of ui] (rend) {Rendering};
+  \node[font=\sffamily\bfseries, above=0.15cm of rend] (title) {Mobile app};
+  \begin{scope}[on background layer]
+    \node[draw=appedge, fill=appbox, rounded corners=5pt, line width=1pt, inner sep=8pt,
+          fit=(title)(rend)(ui)(logic)(comm)(sim)] (app) {};
+  \end{scope}
+
+  % Inputs
+  \node[io, draw=inedge, fill=inbox, left=1.0cm of app.north west, anchor=north east,
+        yshift=-0.1cm] (in1)
+    {\textbf{User touch}\\ Start, RL, LQR, RESET\\ Left, Center, Right\\ Gyro on/off, Set level\\
+     Camera drag / pinch};
+  \node[io, draw=inedge, fill=inbox, below=0.35cm of in1] (in2)
+    {\textbf{Phone accelerometer}\\ roll angle $\rightarrow$ cart target};
+  \node[io, draw=inedge, fill=inbox, below=0.35cm of in2] (in3)
+    {\textbf{Telemetry} (50 Hz)\\ \code{x,ẋ,θ,\ensuremath{\dot{\theta}},}\\ \code{target,method,state}\\ from ESP32 or simulation};
+
+  % Outputs
+  \node[io, draw=outedge, fill=outbox, right=1.0cm of app.north east, anchor=north west,
+        yshift=-0.1cm] (out1)
+    {\textbf{Screen}\\ 3D digital twin\\ status bar, status line\\ reset banner, tilt card};
+  \node[io, draw=outedge, fill=outbox, below=0.35cm of out1] (out2)
+    {\textbf{Haptic feedback}\\ light tap, heavy on RESET};
+  \node[io, draw=outedge, fill=outbox, below=0.35cm of out2] (out3)
+    {\textbf{Commands}\\ \code{S}, \code{R}, \code{C,x}, \code{T,x}\\ to ESP32 or simulation};
+
+  \draw[arr, inedge] (in1.east) -- (in1.east -| app.west);
+  \draw[arr, inedge] (in2.east) -- (in2.east -| app.west);
+  \draw[arr, inedge] (in3.east) -- (in3.east -| app.west);
+  \draw[arr, outedge] (out1.west -| app.east) -- (out1.west);
+  \draw[arr, outedge] (out2.west -| app.east) -- (out2.west);
+  \draw[arr, outedge] (out3.west -| app.east) -- (out3.west);
+\end{tikzpicture}
+\end{center}
+
+The link to the rig is a Wi-Fi access point on the ESP32; the app connects to the WebSocket
+\code{ws://192.168.4.1:80/ws}. Every message is one text line ending in \code{\textbackslash n}.
+In simulation mode the same commands and telemetry go to an in-app model instead.
+
+\subsection{Commands (phone $\rightarrow$ device)}
+
+{\small
+\begin{tabularx}{\linewidth}{@{}l l >{\raggedright\arraybackslash}p{3.6cm} L L@{}}
+\toprule
+\textbf{Command} & \textbf{Format} & \textbf{Sent when} & \textbf{Device reaction} & \textbf{Confirmed by} \\
+\midrule
+Start & \code{S} & Start button, idle only &
+  Balances at once if the rod is within 15° of upright, otherwise swings up first &
+  state 1 or 2 in telemetry \\
+Reset & \code{R} & RESET button, never blocked &
+  Brakes, clears the fault, drives the cart back to the centre, goes to idle &
+  state 0; otherwise resent every 200 ms, at most 10 times, then a red warning \\
+Controller & \code{C,x} & RL or LQR button, idle only; $x$: 0 = RL, 1 = LQR &
+  Selects the controller &
+  method field equals $x$ \\
+Target & \code{T,x} & Every 50 ms while balancing and Left/Right is held or the gyro is on, even if unchanged; Center sends \code{T,0} once &
+  Moves the cart to $x$ (m, 4 decimals, clamped to $\pm$0.378 m) &
+  target field $\approx$ 0 for Center \\
+\bottomrule
+\end{tabularx}}
+
+\subsection{Telemetry (device $\rightarrow$ phone, 50 Hz)}
+
+Line format: \code{x,ẋ,θ,\ensuremath{\dot{\theta}},target,method,state}
+
+\begin{tabularx}{\linewidth}{@{}l L l@{}}
+\toprule
+\textbf{Field} & \textbf{Meaning} & \textbf{Unit / values} \\
+\midrule
+x & Cart position, 0 = rail centre, positive to the right & m \\
+ẋ & Cart velocity & m/s \\
+θ & Rod angle, 0 = upright & rad, wrapped to $(-\pi,\pi]$ \\
+\ensuremath{\dot{\theta}} & Rod angular velocity & rad/s \\
+target & Target the device is steering to now & m \\
+method & Active controller & 0 = RL, 1 = LQR \\
+state & Device state & 0 idle, 1 swing-up, 2 balancing, 3 fault \\
+\bottomrule
+\end{tabularx}
+
+A line with a field count other than 7, a non-number, NaN or infinity, or an unknown code is
+dropped.
+
+\subsection{Behaviour rules}
+
+\begin{tabularx}{\linewidth}{@{}l L@{}}
+\toprule
+\textbf{Rule} & \textbf{Value} \\
+\midrule
+Heartbeat & None. While the gyro or a button is active the 50 ms \code{T} stream shows the device that the phone is there. \\
+\code{T} stream stops & The device keeps balancing at the last target. \\
+Stale telemetry & No sample for 500 ms: the app treats the device as unknown and releases hold and gyro. \\
+Command confirmation & 1 s; after that the status line says ``no confirmation''. \\
+Cart movement & Left, Right, Center and the gyro work only while balancing (state 2). \\
+Default input & Gyro. It turns on by itself when balancing starts and the phone is held level. Left/Right/Center appear only when the gyro is switched off by hand or the phone has no sensor. \\
+Gyro mapping & 4° dead zone, full target ($\pm$0.378 m) at 25°, 0.15 s low-pass. \\
+Button speed & Target moves at 0.168 m/s while Left or Right is held. \\
+Error correction & None at app level; TCP and Wi-Fi already provide it. \\
+\bottomrule
+\end{tabularx}
+
+% ---------------------------------------------------------------------------------------------
+\section{Setup, build and test guide}
+
+\subsection{Requirements}
+
+\begin{tabularx}{\linewidth}{@{}l L@{}}
+\toprule
+\textbf{Tool} & \textbf{Version / note} \\
+\midrule
+Flutter & 3.50 (Dart 3.14) \\
+JDK & A full JDK 17 or newer (the build needs \code{javac}; a JRE is not enough) \\
+Android SDK & Platform 36 (35 is fetched by a plugin), build-tools 36.0.0, NDK 28.2.13676358, CMake 3.22.1 \\
+Phone & Android 7.0 (API 24) or newer \\
+\bottomrule
+\end{tabularx}
+
+Without Android Studio, the SDK can be installed with the command-line tools:
+
+\begin{lstlisting}
+export ANDROID_HOME=$HOME/android-sdk
+sdkmanager --sdk_root=$ANDROID_HOME --licenses
+sdkmanager --sdk_root=$ANDROID_HOME "platform-tools" "platforms;android-36" \
+  "build-tools;36.0.0" "ndk;28.2.13676358" "cmake;3.22.1"
+flutter config --android-sdk $ANDROID_HOME --jdk-dir $JAVA_HOME
+\end{lstlisting}
+
+\subsection{Run}
+
+\begin{lstlisting}
+cd src/mobile
+flutter pub get
+flutter run
+\end{lstlisting}
+
+\begin{itemize}
+  \item \textbf{Simulation} (default): no hardware needed. The rod starts hanging; Start swings it up.
+  \item \textbf{ESP32}: join the ESP32's Wi-Fi, then pick ESP32 in the app. The app connects to
+    \code{ws://192.168.4.1:80/ws} and reconnects every second after a loss.
+  \item A different address (for example a PC test server):\\
+    \code{flutter run --dart-define=ESP32\_URL=ws://<pc-ip>:8090/ws}
+\end{itemize}
+
+\subsection{Test}
+
+\begin{lstlisting}
+flutter analyze        # static checks, must report no issues
+flutter test           # 295 unit and widget tests
+\end{lstlisting}
+
+Tests live in \code{test/} in the same folders as the code (\code{communication},
+\code{simulation}, \code{logic}, \code{rendering}, \code{ui}). They need no phone or rig: links
+are faked, time runs in fake steps.
+
+\subsection{Build and install}
+
+\begin{lstlisting}
+flutter build apk --release
+# output: build/app/outputs/flutter-apk/app-release.apk (about 48 MB)
+adb install -r build/app/outputs/flutter-apk/app-release.apk
+\end{lstlisting}
+
+The release APK is signed with the local debug key. A phone that has a build signed with another
+key refuses to update it: uninstall the old app first.
+
+% ---------------------------------------------------------------------------------------------
+\section{Sub-modules and implementation}
+
+All code is in \code{src/mobile/lib/}. Dependencies point one way:
+UI $\rightarrow$ Application logic $\rightarrow$ Communication / Simulation; Rendering is used by
+the UI only; the wire types in Communication depend on nothing else.
+
+\begin{center}
+\begin{tikzpicture}[font=\sffamily\small,
+  m/.style={draw=appedge, fill=appbox, rounded corners=2pt, minimum width=3.3cm,
+            minimum height=0.75cm, align=center},
+  arr/.style={-{Stealth[length=2.2mm]}, line width=0.7pt}]
+  \node[m] (ui) {UI};
+  \node[m, right=1.2cm of ui] (logic) {Application logic};
+  \node[m, right=1.6cm of logic, yshift=0.9cm] (comm) {Communication};
+  \node[m, right=1.6cm of logic, yshift=-0.9cm] (sim) {Simulation};
+  \node[m, below=0.9cm of ui] (rend) {Rendering};
+  \draw[arr] (ui) -- (logic);
+  \draw[arr] (logic) -- (comm);
+  \draw[arr] (logic) -- (sim);
+  \draw[arr] (ui) -- (rend);
+  \draw[arr] (sim) -- node[right, font=\sffamily\footnotesize] {wire types} (comm);
+\end{tikzpicture}
+\end{center}
+
+\subsection{Communication --- \code{lib/communication/}}
+
+How the phone talks to the device: the message format and its transport.
+
+\begin{tabularx}{\linewidth}{@{}l L@{}}
+\toprule
+\textbf{File} & \textbf{Implementation} \\
+\midrule
+\code{command.dart} & \code{Command} with \code{start}, \code{reset}, \code{selectController}, \code{setTarget}; \code{encode()} writes the wire line (4 decimals, never \code{-0.0000}), \code{tryDecode()} reads one back. A non-finite target is never sent. \\
+\code{telemetry.dart} & \code{Telemetry} (the 7 fields), \code{PendulumMode} (state codes), \code{ControllerKind} (method codes), \code{wrapRadians}. \\
+\code{wire\_format.dart} & \code{parseTelemetryLine} checks the field count, numbers and codes; \code{parseTelemetryMessage} splits a WebSocket message into lines. \\
+\code{pendulum\_link.dart} & \code{PendulumLink} interface: telemetry stream, connection state, \code{connect}, \code{send}, \code{dispose}. Both the real and the simulated link implement it. \\
+\code{web\_socket\_link.dart} & \code{WebSocketLink}: opens the socket (5 s timeout), parses every frame, reconnects 1 s after a loss, drops sends while disconnected. \\
+\code{protocol.dart} & Exports the wire types and the shared constants. \\
+\bottomrule
+\end{tabularx}
+
+\subsection{Simulation --- \code{lib/simulation/}}
+
+A virtual rig behind the same link interface, so the app works without hardware and the tests can
+run the full loop.
+
+\begin{tabularx}{\linewidth}{@{}l L@{}}
+\toprule
+\textbf{File} & \textbf{Implementation} \\
+\midrule
+\code{cart\_pole\_simulator.dart} & \code{CartPoleSimulator}: cart-pole equations with rail and pivot friction, integrated with RK4 in fixed 1 ms steps. DC motor and BTS7960 driver model (voltage limit, back-EMF, PWM slew). Sensor model: encoder quantisation (2400 counts per rod turn, 440 per motor turn) and low-pass velocity estimates. Kalman observer with a friction disturbance state. LQR stabiliser with a ramped target; energy-based swing-up (Åström--Furuta) with centring before it. State machine idle $\rightarrow$ swing-up $\rightarrow$ balancing $\rightarrow$ fault, and the command rules of Section~1 (Start only in idle, C only in idle, T only while balancing, Reset centres the cart). \\
+\code{simulation\_constants.dart} & Motor, friction, mass and controller tuning constants of the model. \\
+\code{lqr\_design.dart} & Solves the discrete Riccati equation for the LQR gains and the observer gains in the app at start-up. \\
+\code{simulated\_link.dart} & \code{SimulatedLink}: runs the simulator in real time (20 ms timer, advanced by the measured elapsed time) and publishes telemetry like the device. \\
+\bottomrule
+\end{tabularx}
+
+Note: the RL controller is a label only in the simulation; the model always balances with LQR.
+
+\subsection{Application logic --- \code{lib/logic/}}
+
+The core of the app: it owns the link and turns user input into commands.
+
+\begin{tabularx}{\linewidth}{@{}l L@{}}
+\toprule
+\textbf{File} & \textbf{Implementation} \\
+\midrule
+\code{pendulum\_session.dart} & \code{PendulumSession} (a \code{ChangeNotifier} the UI listens to).
+  \textbf{Link}: creates the simulated or WebSocket link, switches between them, never replays a pending reset on a new link.
+  \textbf{Commands}: \code{startBalancing}, \code{selectController}, \code{reset}, \code{centerTarget}, \code{startHold}/\code{stopHold}, \code{setTiltControl}, \code{setLevel}.
+  \textbf{Confirmation}: each command carries a predicate on telemetry; the status becomes ``Done'' when it holds and ``no confirmation'' after 1 s.
+  \textbf{Reset}: resends \code{R} every 200 ms until telemetry shows idle, at most 10 times, then reports a failure.
+  \textbf{Blocking}: \code{blockedReason} tells for each action why it cannot run now (not connected, no telemetry, fault, already running, press Start first, swing-up in progress, gyro on, \dots).
+  \textbf{Target stream}: a 20 Hz timer sends \code{T} while a button is held or the gyro is on.
+  \textbf{Sensor}: subscribes to the accelerometer, detects a missing or stalled sensor, turns the gyro on by itself when balancing starts with a level phone, releases inputs when the app goes to the background or balancing ends. \\
+\code{target\_logic.dart} & \code{HoldTargetController} (target moves at a fixed speed while a button is held, clamped to the rail), \code{TiltController} (roll low-pass, dead zone, level offset), roll from the accelerometer for portrait and both landscape sides. \\
+\code{command\_feedback.dart} & \code{CommandFeedback}: what the status line shows (sent, unconfirmed, accepted, blocked). \\
+\bottomrule
+\end{tabularx}
+
+\subsection{Rendering --- \code{lib/rendering/}}
+
+The 3D digital twin, drawn with Flutter's canvas (no 3D engine).
+
+\begin{tabularx}{\linewidth}{@{}l L@{}}
+\toprule
+\textbf{File} & \textbf{Implementation} \\
+\midrule
+\code{twin\_projection.dart} & World points in metres, \code{TwinCamera} (orbit camera: yaw, pitch, zoom) and its perspective projection; the default view is fitted so the whole rig and both rod extremes are visible. \\
+\code{twin\_painter.dart} & Builds the rig from boxes and cylinders (stand, rail, motor, belt, end stops, cart, encoder, rod) at the telemetry position and angle; culls back faces, shades them per theme, and orders the parts by a topological sort of ``is behind'' tests so the painter's algorithm is correct from every angle. Dims the moving parts when telemetry is missing or in a fault. \\
+\code{twin\_view.dart} & \code{TwinView} widget: drag to orbit, pinch to zoom, double tap to reset the camera. \\
+\bottomrule
+\end{tabularx}
+
+\subsection{UI --- \code{lib/ui/}}
+
+\begin{tabularx}{\linewidth}{@{}l L@{}}
+\toprule
+\textbf{File} & \textbf{Implementation} \\
+\midrule
+\code{home\_page.dart} & Page layout: portrait (one column) and landscape (twin left, controls right). The twin keeps a fixed size whatever the text; the reset banner lies over the twin and never moves a button; RESET stays on screen without scrolling. \\
+\code{control\_panel.dart} & \code{ControlPanel}: Left/Center/Right row (hidden while the gyro is the input), Start/RL/LQR row, \code{ResetButton}. \code{ControlButton} gives the pressed, active and blocked looks, haptics, and shows the block reason when a blocked button is tapped. \\
+\code{status\_bar.dart} & Connection, mode, controller, position, target, angle, angular speed in a fixed-height bar. \\
+\code{command\_status\_line.dart} & One line with the last command and its result. \\
+\code{tilt\_card.dart} & Gyro on/off button, roll and target read-out, tilt bar. \\
+\code{app\_theme.dart} & Light (default) and dark theme, saved on the phone; fonts, system bar colours, theme and rotate buttons. \\
+\bottomrule
+\end{tabularx}
+
+\subsection{Shared --- \code{lib/shared/}}
+
+\code{physical\_constants.dart}: rail length and half travel (0.42 m), target limit (0.378 m), rod
+length, drawing sizes of the rig, the ESP32 WebSocket address and the 50 ms \code{T} period. Used
+by Communication, Simulation, Application logic and Rendering.
+
+% ---------------------------------------------------------------------------------------------
+\section{Open issues}
+
+\begin{itemize}
+  \item No firmware branch speaks this protocol yet: \code{m2-mermi} uses the older WebSocket
+    protocol, \code{4Dec\_pres\_firmware} has only a serial console. The firmware must also drive
+    the cart to the centre on \code{R}.
+  \item The PC GUI branches (\code{gui}, \code{m3-gui}, \code{m3-mermi}) do not use this protocol yet.
+  \item The app models a 0.33 m rod; the rig uses a 0.50 m rod.
+  \item The Wi-Fi name differs: the documents say \code{Pendulum-G9}, the \code{m2-mermi}
+    firmware uses \code{Pendulum-ESP32} with password \code{pendulum9}.
+\end{itemize}
+
+\end{document}
