@@ -2,7 +2,23 @@
 
 ESP32-S3 (WROOM-1 N16R8) üzerinde çalışır. Kontrol döngüsü (200 Hz) sadece kartta döner; PC ve mobil buna sadece komut yollar, durum okur.
 
-Pinler: `src/pin_config.h`
+Pinler: `src/config/pin_config.h`
+
+## Klasör yapısı
+
+```
+src/
+  main.cpp       giriş noktası: nesneleri kurar, görevleri başlatır
+  config/        pinler, donanım sabitleri, ayarlanabilir değerler ve güvenlik sınırları
+  core/          donanımsız kontrol mantığı: ölçüm, güvenlik, denetçi, ControlCore
+  controllers/   IController uygulamaları: LQR, motor testi, manuel sürüş
+  drivers/       ESP32 donanımı: motor sürücü, encoder (PCNT), durum LED'i
+  app/           FreeRTOS görevleri: kontrol döngüsü, operatör konsolu
+test/            core/ ve controllers/ için birim testleri (pio test -e native)
+docs/            bağlantı şeması, donanım özeti, datasheet'ler
+```
+
+`core/` ve `controllers/` ESP-IDF'e bağlı değildir, bu yüzden bilgisayarda test edilir. Donanıma dokunan kod `drivers/` ve `app/` içinde kalır.
 
 ## Girdiler
 
@@ -43,7 +59,7 @@ Operatörden 10 saniye komut ya da heartbeat gelmezse motor kesilir.
 
 **Seri porta**
 
-Şu an: insan okuyacağı renkli durum satırları (mod, hata, araba, sarkaç).
+Şu an: sade durum satırları (mod, hata, araba, sarkaç). Her satır sayım, konum ya da açı ve hızı gösterir.
 
 Planlanan: 50 Hz, tek satır, herkese aynı telemetri:
 
