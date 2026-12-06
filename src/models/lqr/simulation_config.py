@@ -1,0 +1,32 @@
+"""Final LQR configuration for the MuJoCo simulation."""
+
+from lqr.lqr import LqrConfig
+
+SIMULATION_LQR_CONFIG = LqrConfig(**{'cart_position_cost': 3533.234059506669,
+ 'cart_velocity_cost': 168.8777036864913,
+ 'pole_angle_cost': 21397.640562927263,
+ 'pole_angular_velocity_cost': 34.438308381285886,
+ 'cart_position_integral_cost': 131.72673658012096,
+ 'force_cost': 0.2,
+ 'cart_position_integral_limit_meter_seconds': 0.16467827364406418,
+ 'switch_to_lqr_angle_radians': 0.627,
+ 'switch_to_swing_up_angle_radians': 0.7853981633974483,
+ 'catch_manifold_band_radians_per_second': 1.4024,
+ 'catch_max_cart_speed_meters_per_second': 0.4521,
+ 'catch_max_cart_offset_meters': 0.3,
+ 'swing_up_energy_gain': 100,
+ 'swing_up_max_energy_acceleration': 2.5004,
+ 'swing_up_energy_target': 0.0631,
+ 'swing_up_centering_position_gain': 2.2317,
+ 'swing_up_centering_velocity_gain': 0.3989,
+ 'swing_up_kick_acceleration': 2.0,
+ 'swing_up_energy_direction_gain_seconds_per_radian': 10.0,
+ 'swing_up_rail_centering_gain': 25.0,
+ 'swing_up_kick_max_angular_speed_radians_per_second': 0.05,
+ 'swing_up_kick_min_angle_radians': 1.5707963267948966,
+ 'friction_compensation_fraction': 2.880773131806327,
+ 'friction_compensation_speed_meters_per_second': 0.02,
+ 'friction_compensation_force_ramp_newtons': 1.0,
+ 'dead_zone_compensation_duty': 0.019199512399008085,
+ 'control_frequency_hertz': 200.0,
+ 'latency_control_periods': 1})
