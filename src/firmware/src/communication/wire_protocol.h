@@ -4,7 +4,7 @@
 #include <cstdint>
 #include <string_view>
 
-#include "state_sample.h"
+#include "control_core.h"
 
 // PC ve mobil ile ortak metin protokolü; donanım bilmez, yerelde test edilir.
 //

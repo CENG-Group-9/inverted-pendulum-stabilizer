@@ -3,7 +3,7 @@
 
 #include <unity.h>
 
-#include "pendulum_angle_tracker.h"
+#include "state_estimation.h"
 
 using pendulum::firmware::IndexReading;
 using pendulum::firmware::PendulumAngleTracker;

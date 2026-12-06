@@ -3,13 +3,131 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <string_view>
 
+#include "control_core.h"
+#include "esp_err.h"
+#include "esp_http_server.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/task.h"
 #include "state_controller.h"
-#include "text_link.h"
 #include "wire_protocol.h"
+
+// ==== Bağlantı arayüzleri ====
+
+namespace pendulum::firmware {
+
+// Bir bağlantıdan gelen tam satırı alan taraf (Communication Controller)
+class ILineSink {
+public:
+    virtual ~ILineSink() = default;
+    // Bağlantının kendi görevinden çağrılır; hızlı dönmelidir
+    virtual void on_line(CommandSource source, std::string_view line) = 0;
+
+protected:
+    ILineSink() = default;
+    ILineSink(const ILineSink&) = default;
+    ILineSink& operator=(const ILineSink&) = default;
+};
+
+// Satır tabanlı metin bağlantısı (PC USB seri, mobil WebSocket)
+class ITextLink {
+public:
+    virtual ~ITextLink() = default;
+    // Yalnızca Communication Controller görevinden çağrılır; metin bir ya da daha çok '\n' ile biten satırdır
+    virtual void send(std::string_view text) = 0;
+    [[nodiscard]] virtual bool is_connected() const = 0;
+
+protected:
+    ITextLink() = default;
+    ITextLink(const ITextLink&) = default;
+    ITextLink& operator=(const ITextLink&) = default;
+};
+
+} // namespace pendulum::firmware
+
+// ==== PcSerialLink (USB seri) ====
+
+namespace pendulum::firmware {
+
+// PC bağlantısı: DevKitC-1'in "UART" USB portu (CP2102, UART0, 115200).
+// Konsol ile aynı port: ESP_LOG satırları da buradan çıkar; PC GUI sayı ile başlamayan satırları yok sayar.
+class PcSerialLink final : public ITextLink {
+public:
+    explicit PcSerialLink(ILineSink& line_sink);
+    ~PcSerialLink() override;
+
+    PcSerialLink(const PcSerialLink&) = delete;
+    PcSerialLink& operator=(const PcSerialLink&) = delete;
+    PcSerialLink(PcSerialLink&&) = delete;
+    PcSerialLink& operator=(PcSerialLink&&) = delete;
+
+    void start();
+
+    void send(std::string_view text) override;
+    // USB seri bağlantısının açık olup olmadığı anlaşılamaz; her zaman gönderilir
+    [[nodiscard]] bool is_connected() const override;
+
+private:
+    static void task_entry(void* argument);
+    void run();
+
+    ILineSink& line_sink_;
+    TaskHandle_t task_handle_{nullptr};
+    char line_buffer_[protocol::kMaxLineLength + 1]{};
+    std::size_t line_length_{0};
+    bool is_line_too_long_{false};
+};
+
+} // namespace pendulum::firmware
+
+// ==== MobileWebSocketLink (Wi-Fi + WebSocket) ====
+
+namespace pendulum::firmware {
+
+struct MobileLinkConfig {
+    const char* ssid;
+    // WPA2 için en az 8 karakter
+    const char* password;
+    std::uint8_t channel;
+};
+
+// Mobil bağlantı: ESP32-S3 kendi Wi-Fi ağını açar (192.168.4.1) ve ws://192.168.4.1:80/ws adresinde WebSocket sunar.
+// Bir WebSocket mesajı bir ya da daha çok '\n' ile biten satırdır. Aynı anda tek istemci: son bağlanan kazanır.
+class MobileWebSocketLink final : public ITextLink {
+public:
+    MobileWebSocketLink(ILineSink& line_sink, const MobileLinkConfig& config);
+    ~MobileWebSocketLink() override;
+
+    MobileWebSocketLink(const MobileWebSocketLink&) = delete;
+    MobileWebSocketLink& operator=(const MobileWebSocketLink&) = delete;
+    MobileWebSocketLink(MobileWebSocketLink&&) = delete;
+    MobileWebSocketLink& operator=(MobileWebSocketLink&&) = delete;
+
+    // Wi-Fi erişim noktasını ve HTTP sunucusunu açar; hata olursa false döner (kontrol döngüsü etkilenmez)
+    [[nodiscard]] bool start();
+
+    void send(std::string_view text) override;
+    [[nodiscard]] bool is_connected() const override;
+
+private:
+    [[nodiscard]] esp_err_t start_wifi_access_point();
+    [[nodiscard]] esp_err_t start_server();
+
+    static esp_err_t websocket_handler(httpd_req_t* request);
+    static void close_handler(httpd_handle_t server, int socket_fd);
+    static void send_work(void* argument);
+
+    ILineSink& line_sink_;
+    MobileLinkConfig config_;
+    httpd_handle_t server_{nullptr};
+    std::atomic<int> client_fd_{-1};
+};
+
+} // namespace pendulum::firmware
+
+// ==== CommunicationController ====
 
 namespace pendulum::firmware {
 

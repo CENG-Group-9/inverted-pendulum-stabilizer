@@ -1,19 +1,116 @@
-#include "control_config.h"
+#include <cstdint>
+
 #include "communication_controller.h"
+#include "control_config.h"
+#include "controllers.h"
+#include "driver/gpio.h"
+#include "esp_err.h"
 #include "esp_log.h"
-#include "jog_controller.h"
-#include "mobile_websocket_link.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include "motor_controller.h"
-#include "motor_driver.h"
 #include "operator_console.h"
-#include "pc_serial_link.h"
 #include "pin_config.h"
-#include "quadrature_encoder.h"
 #include "state_controller.h"
-#include "state_feedback_controller.h"
-#include "state_stream.h"
-#include "status_led.h"
-#include "sweep_controller.h"
+
+// ==== Durum LED'i (firmware çalışıyor göstergesi) ====
+
+namespace pendulum::firmware {
+
+// Kart üzerindeki tek renkli LED'i sürer
+class StatusLed final {
+public:
+    explicit StatusLed(gpio_num_t pin);
+
+    // Seviye ayarlanamazsa false döner
+    [[nodiscard]] bool set_on(bool is_on);
+
+private:
+    gpio_num_t pin_;
+};
+
+// LED'i belirli aralıklarla yakıp söndürür; firmware'in çalıştığını gösterir
+class StatusLedBlinker final {
+public:
+    explicit StatusLedBlinker(StatusLed& status_led);
+    ~StatusLedBlinker();
+
+    StatusLedBlinker(const StatusLedBlinker&) = delete;
+    StatusLedBlinker& operator=(const StatusLedBlinker&) = delete;
+    StatusLedBlinker(StatusLedBlinker&&) = delete;
+    StatusLedBlinker& operator=(StatusLedBlinker&&) = delete;
+
+    void start();
+
+private:
+    static void task_entry(void* argument);
+    void run();
+
+    StatusLed& status_led_;
+    TaskHandle_t task_handle_{nullptr};
+};
+
+} // namespace pendulum::firmware
+
+namespace pendulum::firmware {
+
+namespace {
+
+constexpr const char* kStatusLedLogTag{"status_led"};
+constexpr std::uint32_t kBlinkPeriodMs{500};
+constexpr std::uint32_t kBlinkTaskStackBytes{2048};
+constexpr UBaseType_t kBlinkTaskPriority{1};
+constexpr BaseType_t kBlinkTaskCore{0};
+
+} // namespace
+
+StatusLed::StatusLed(gpio_num_t pin) : pin_{pin} {
+    gpio_config_t config{};
+    config.pin_bit_mask = 1ULL << static_cast<std::uint32_t>(pin_);
+    config.mode = GPIO_MODE_OUTPUT;
+    ESP_ERROR_CHECK(gpio_config(&config));
+    ESP_ERROR_CHECK(gpio_set_level(pin_, 0));
+}
+
+bool StatusLed::set_on(bool is_on) {
+    return gpio_set_level(pin_, is_on ? 1U : 0U) == ESP_OK;
+}
+
+StatusLedBlinker::StatusLedBlinker(StatusLed& status_led) : status_led_{status_led} {}
+
+StatusLedBlinker::~StatusLedBlinker() {
+    if (task_handle_ != nullptr) {
+        vTaskDelete(task_handle_);
+    }
+}
+
+void StatusLedBlinker::start() {
+    const BaseType_t result{xTaskCreatePinnedToCore(task_entry, "status_led", kBlinkTaskStackBytes, this,
+                                                    kBlinkTaskPriority, &task_handle_, kBlinkTaskCore)};
+    if (result != pdPASS) {
+        task_handle_ = nullptr;
+        ESP_LOGE(kStatusLedLogTag, "Blink task could not be created");
+    }
+}
+
+void StatusLedBlinker::task_entry(void* argument) {
+    static_cast<StatusLedBlinker*>(argument)->run();
+}
+
+void StatusLedBlinker::run() {
+    bool is_on{false};
+    for (;;) {
+        is_on = !is_on;
+        if (!status_led_.set_on(is_on)) {
+            ESP_LOGW(kStatusLedLogTag, "LED level could not be set");
+        }
+        vTaskDelay(pdMS_TO_TICKS(kBlinkPeriodMs));
+    }
+}
+
+} // namespace pendulum::firmware
+
+// ==== Giriş noktası ====
 
 namespace {
 

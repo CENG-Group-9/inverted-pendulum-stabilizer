@@ -1,7 +1,28 @@
-#include "jog_controller.h"
+#include "controllers.h"
 
 #include <algorithm>
 #include <cmath>
+
+// ==== StateFeedbackController (LQR) ====
+
+namespace pendulum::firmware {
+
+StateFeedbackController::StateFeedbackController(const Gains& gains) : gains_{gains} {}
+
+float StateFeedbackController::compute_duty_ratio(const PlantState& state) {
+    const float feedback{gains_[0] * state.cart_shaft_position_radians +
+                         gains_[1] * state.cart_shaft_speed_radians_per_second +
+                         gains_[2] * state.pendulum_angle_radians +
+                         gains_[3] * state.pendulum_speed_radians_per_second};
+    // Geçersiz sayı gelirse güvenli taraf motoru durdurmaktır
+    return std::isfinite(feedback) ? -feedback : 0.0F;
+}
+
+void StateFeedbackController::reset() {}
+
+} // namespace pendulum::firmware
+
+// ==== JogController ====
 
 namespace pendulum::firmware {
 
@@ -94,6 +115,46 @@ float JogController::duty_ratio() const {
 
 float JogController::speed_setting_ratio() const {
     return duty_ratio_;
+}
+
+} // namespace pendulum::firmware
+
+// ==== SweepController ====
+
+namespace pendulum::firmware {
+
+namespace {
+
+// Geçersiz ya da negatif yapılandırma, güvenli taraf olan "hareket yok" değerine çekilir
+SweepConfig sanitize_config(const SweepConfig& config) {
+    const float duty_ratio{std::isfinite(config.duty_ratio) ? std::clamp(std::abs(config.duty_ratio), 0.0F, 1.0F) : 0.0F};
+    const float turnaround{std::isfinite(config.turnaround_position_radians) && config.turnaround_position_radians > 0.0F
+                               ? config.turnaround_position_radians
+                               : 0.0F};
+    return SweepConfig{duty_ratio, turnaround};
+}
+
+} // namespace
+
+SweepController::SweepController(const SweepConfig& config) : config_{sanitize_config(config)} {}
+
+float SweepController::compute_duty_ratio(const PlantState& state) {
+    const float position{state.cart_shaft_position_radians};
+    // Konum bilinmiyorsa ya da dönüş konumu tanımsızsa motor durur
+    if (!std::isfinite(position) || config_.turnaround_position_radians <= 0.0F) {
+        return 0.0F;
+    }
+
+    if (direction_ > 0.0F && position >= config_.turnaround_position_radians) {
+        direction_ = -1.0F;
+    } else if (direction_ < 0.0F && position <= -config_.turnaround_position_radians) {
+        direction_ = 1.0F;
+    }
+    return direction_ * config_.duty_ratio;
+}
+
+void SweepController::reset() {
+    direction_ = 1.0F;
 }
 
 } // namespace pendulum::firmware

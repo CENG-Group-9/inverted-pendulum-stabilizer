@@ -2,7 +2,7 @@
 
 #include <unity.h>
 
-#include "jog_controller.h"
+#include "controllers.h"
 
 using pendulum::firmware::JogConfig;
 using pendulum::firmware::JogController;

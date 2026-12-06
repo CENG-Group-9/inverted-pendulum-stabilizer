@@ -23,14 +23,16 @@ Pinler: `src/pin_config.h` · ayarlar: `src/control_config.h` · bağlantı şem
 
 | Parça | Dosyalar | Görevi |
 |---|---|---|
-| State Controller | `state_controller.*`, `control_core.*` (+ tracker'lar, `safety_monitor`, `control_supervisor`, denetleyiciler) | Encoder'ları okur, durumu hesaplar, güvenlik ve mod kararını verir, denetleyiciyle (LQR / jog / sweep) motor komutunu üretir, hepsini tek bir `StateSample` olarak yayınlar. Motoru doğrudan sürmez. |
-| state stream | `state_sample.h`, `state_stream.*` | Her abonenin kendi FreeRTOS kuyruğu var; yayın hiç beklemez, yavaş abone kontrol döngüsünü yavaşlatamaz. |
-| Motor Controller | `motor_controller.*`, `motor_command.*`, `motor_driver.*`, `duty_limiter.*` | Örnekteki `motor_enabled` / `target_duty_ratio` değerini rampayla BTS7960'a uygular. 15 ms (3 periyot) örnek gelmezse motoru kendisi kapatır. Uyguladığı duty'yi State Controller'a geri bildirir. |
-| Communication Controller | `communication_controller.*`, `wire_protocol.*`, `pc_serial_link.*`, `mobile_websocket_link.*` | Telemetriyi iki tarafa yayınlar, komutları çözüp State Controller'ın kuyruğuna koyar, ack'i komut gerçekten işlendikten sonra state stream'den üretir. |
+| State Controller | `state/state_controller.*` (encoder okuma, state stream, görev), `state/control_core.*` (kontrol adımı + `StateSample`), `state/state_estimation.*` (araba ve sarkaç tracker'ları), `state/safety.*` (`SafetyMonitor`, `ControlSupervisor`), `state/controllers.*` (LQR / jog / sweep) | Encoder'ları okur, durumu hesaplar, güvenlik ve mod kararını verir, denetleyiciyle motor komutunu üretir, hepsini tek bir `StateSample` olarak yayınlar. Motoru doğrudan sürmez. |
+| state stream | `state/state_controller.*` içinde `StateStream` | Her abonenin kendi FreeRTOS kuyruğu var; yayın hiç beklemez, yavaş abone kontrol döngüsünü yavaşlatamaz. |
+| Motor Controller | `motor/motor_controller.*` (BTS7960 sürücüsü + görev), `motor/motor_control.*` (`DutyLimiter`, `MotorCommandGate`) | Örnekteki `motor_enabled` / `target_duty_ratio` değerini rampayla BTS7960'a uygular. 15 ms (3 periyot) örnek gelmezse motoru kendisi kapatır. Uyguladığı duty'yi State Controller'a geri bildirir. |
+| Communication Controller | `communication/communication_controller.*` (PC ve mobil bağlantıları + görev), `communication/wire_protocol.*`, `communication/operator_console.*` (bench konsolu) | Telemetriyi iki tarafa yayınlar, komutları çözüp State Controller'ın kuyruğuna koyar, ack'i komut gerçekten işlendikten sonra state stream'den üretir. |
 
-Kaynaklar bu parçalara göre klasörlenmiştir: `src/state/`, `src/motor/`, `src/communication/`. `main.cpp`, pin, ayar ve donanım sabitleri ile durum LED'i `src/` kökünde kalır.
+`main.cpp` nesneleri kurar ve görevleri başlatır; durum LED'i de oradadır. Pin, ayar ve donanım sabitleri `src/` kökündedir.
 
-Donanımdan bağımsız mantık (`control_core`, `motor_command`, `wire_protocol` vb.) bilgisayarda test edilir: `pio test -e native`.
+Her `.h`/`.cpp` çifti birbiriyle ilgili birkaç sınıfı `// ==== Sınıf ====` başlıklarıyla ayrılmış bölümlerde tutar. Donanıma dokunan kod (`state_controller`, `motor_controller`, `communication_controller`, `operator_console`) ile saf mantık ayrı dosyalardadır; saf mantık bilgisayarda derlenip test edilir.
+
+Donanımdan bağımsız mantık (`state_estimation`, `safety`, `controllers`, `control_core`, `motor_control`, `wire_protocol`) bilgisayarda test edilir: `pio test -e native`.
 
 ## Bağlantılar
 

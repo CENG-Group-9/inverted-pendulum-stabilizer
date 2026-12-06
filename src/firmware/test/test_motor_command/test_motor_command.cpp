@@ -3,7 +3,7 @@
 
 #include <unity.h>
 
-#include "motor_command.h"
+#include "motor_control.h"
 
 using pendulum::firmware::MotorCommand;
 using pendulum::firmware::MotorCommandGate;

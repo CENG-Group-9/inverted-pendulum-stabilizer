@@ -5,12 +5,10 @@
 #include <limits>
 
 #include "control_core.h"
-#include "duty_limiter.h"
+#include "motor_control.h"
 #include "hardware_constants.h"
-#include "safety_monitor.h"
-#include "state_feedback_controller.h"
-#include "jog_controller.h"
-#include "sweep_controller.h"
+#include "safety.h"
+#include "controllers.h"
 
 // Ayarlanabilir tüm değerler ve güvenlik sınırları sadece burada tanımlanır
 namespace pendulum::firmware::config {
