@@ -11,7 +11,7 @@ namespace pendulum::firmware {
 
 namespace {
 
-// ESP32-S3'te LEDC yalnızca low speed modunu destekler
+// ESP32-S3'te LEDC sadece low speed modunu destekler
 constexpr ledc_mode_t kSpeedMode{LEDC_LOW_SPEED_MODE};
 constexpr ledc_timer_t kTimer{LEDC_TIMER_0};
 constexpr ledc_timer_bit_t kResolution{LEDC_TIMER_10_BIT};
@@ -74,6 +74,7 @@ void MotorDriver::enable() {
     apply_duty_ratio(0.0F);
     ESP_ERROR_CHECK(gpio_set_level(pins_.forward_enable, 1));
     ESP_ERROR_CHECK(gpio_set_level(pins_.reverse_enable, 1));
+    is_enabled_ = true;
 }
 
 void MotorDriver::disable() {
@@ -82,6 +83,11 @@ void MotorDriver::disable() {
     ESP_ERROR_CHECK(gpio_set_level(pins_.reverse_enable, 0));
     duty_limiter_.reset();
     apply_duty_ratio(0.0F);
+    is_enabled_ = false;
+}
+
+bool MotorDriver::is_enabled() const {
+    return is_enabled_;
 }
 
 void MotorDriver::set_target_duty_ratio(float target_duty_ratio) {

@@ -28,6 +28,8 @@ public:
     // Periyodik çağrılmalıdır; duty'yi hedefe izin verilen eğimle yaklaştırır
     void update(float elapsed_seconds);
 
+    [[nodiscard]] bool is_enabled() const;
+
     // Sürücüye şu an uygulanan duty oranı
     [[nodiscard]] float applied_duty_ratio() const;
 
@@ -36,6 +38,7 @@ private:
 
     MotorDriverPins pins_;
     DutyLimiter duty_limiter_;
+    bool is_enabled_{false};
 };
 
 } // namespace pendulum::firmware
