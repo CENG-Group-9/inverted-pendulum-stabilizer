@@ -1,0 +1,15 @@
+# Z kesmesi PCNT sayımını kesme içinden okur; fonksiyonlar IRAM'de olmalı
+CONFIG_PCNT_CTRL_FUNC_IN_IRAM=y
+# Kontrol döngüsü 5 ms periyot kullanır; 1 kHz tick yeterli çözünürlük verir
+CONFIG_FREERTOS_HZ=1000
+# Kontrol döngüsü 1 saniye takılırsa sistem yeniden başlar
+CONFIG_ESP_TASK_WDT_TIMEOUT_S=1
+# Modül 16 MB quad flash taşır (ESP32-S3-WROOM-1 N16R8)
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+CONFIG_ESPTOOLPY_FLASHMODE_QIO=y
+CONFIG_ESPTOOLPY_FLASHFREQ_80M=y
+# Modül 8 MB octal PSRAM taşır; malloc() iç RAM'de kalır, PSRAM sadece heap_caps ile istenirse kullanılır
+CONFIG_SPIRAM=y
+CONFIG_SPIRAM_MODE_OCT=y
+CONFIG_SPIRAM_SPEED_80M=y
+CONFIG_SPIRAM_USE_CAPS_ALLOC=y
