@@ -135,7 +135,7 @@ void OperatorConsole::handle_arrow_key(int final_character) {
     // Hata varken ok tuşları hareket ettirmez; önce hata operatör onayıyla temizlenmelidir
     const ControlMode mode{control_task_.snapshot().outputs.mode};
     if (mode == ControlMode::Faulted) {
-        std::printf("HATA var: önce r ile temizle (araba ortada olmalı)\n");
+        std::printf("FAULT active: press r to clear it first (cart must be centered)\n");
         std::fflush(stdout);
         return;
     }
@@ -169,7 +169,7 @@ void OperatorConsole::post_and_report(OperatorCommand command) {
         vTaskDelay(pdMS_TO_TICKS(50));
         const ControlSnapshot snapshot{control_task_.snapshot()};
         if (snapshot.last_start_rejection != StartRejection::None) {
-            std::printf("Başlatma reddedildi: %s\n", to_string(snapshot.last_start_rejection));
+            std::printf("Start rejected: %s\n", to_string(snapshot.last_start_rejection));
             std::fflush(stdout);
             return;
         }
@@ -180,14 +180,14 @@ void OperatorConsole::post_and_report(OperatorCommand command) {
 }
 
 void OperatorConsole::print_help() const {
-    std::printf("\nKOMUTLAR\n"
-                "  → ←         basılı tut: git, bırak: dur\n"
-                "  ↑ ↓         hızlan / yavaşla\n"
-                "  a           başlat\n"
-                "  boşluk, s   durdur\n"
-                "  r           hatayı temizle (araba ortada olmalı)\n"
-                "  h           heartbeat + durum\n"
-                "  ?           yardım\n");
+    std::printf("\nCOMMANDS\n"
+                "  → ←         hold: move, release: stop\n"
+                "  ↑ ↓         speed up / slow down\n"
+                "  a           start\n"
+                "  space, s    stop\n"
+                "  r           clear fault (cart must be centered)\n"
+                "  h           heartbeat + status\n"
+                "  ?           help\n");
     std::fflush(stdout);
 }
 
@@ -196,41 +196,41 @@ void OperatorConsole::print_status() const {
     const ControlOutputs& outputs{snapshot.outputs};
     const PlantState& plant{outputs.plant_state};
 
-    const char* mode_text{"ÇALIŞIYOR"};
+    const char* mode_text{"RUNNING"};
     if (outputs.mode == ControlMode::Disarmed) {
-        mode_text = "DURDU";
+        mode_text = "STOPPED";
     } else if (outputs.mode == ControlMode::Faulted) {
-        mode_text = "HATA";
+        mode_text = "FAULT";
     }
 
-    std::printf("\nDURUM  : %s | motor %s", mode_text,
-                snapshot.is_motor_enabled ? "açık" : "kapalı");
+    std::printf("\nSTATUS   : %s | motor %s", mode_text,
+                snapshot.is_motor_enabled ? "on" : "off");
     // Hız ayarı sadece manuel sürüşte vardır
     if (outputs.speed_setting_ratio > 0.0F) {
-        std::printf(" | hız %%%.0f",
+        std::printf(" | speed %%%.0f",
                     static_cast<double>(outputs.speed_setting_ratio * kPercentPerRatio));
     }
     if (outputs.fault != ControlFault::None) {
-        std::printf(" | hata: %s", to_string(outputs.fault));
+        std::printf(" | fault: %s", to_string(outputs.fault));
     }
     if (outputs.safety_fault != SafetyFault::None) {
         std::printf(" (%s)", to_string(outputs.safety_fault));
     }
     std::printf("\n");
 
-    std::printf("ARABA  : sayım %ld | konum %+.2f rad | hız %+.2f rad/s\n",
+    std::printf("CART     : count %ld | position %+.2f rad | speed %+.2f rad/s\n",
                 static_cast<long>(snapshot.cart_encoder.raw_count),
                 static_cast<double>(plant.cart_shaft_position_radians),
                 static_cast<double>(plant.cart_shaft_speed_radians_per_second));
 
     char angle_text[kAngleTextCapacity]{};
     if (outputs.is_pendulum_angle_known) {
-        std::snprintf(angle_text, sizeof(angle_text), "%+.1f°",
+        std::snprintf(angle_text, sizeof(angle_text), "%+.1f deg",
                       static_cast<double>(plant.pendulum_angle_radians * kDegreesPerRadian));
     } else {
-        std::snprintf(angle_text, sizeof(angle_text), "bilinmiyor");
+        std::snprintf(angle_text, sizeof(angle_text), "unknown");
     }
-    std::printf("SARKAÇ : sayım %ld | açı %s | hız %+.2f rad/s | Z darbesi %lu, Z hata %ld\n",
+    std::printf("PENDULUM : count %ld | angle %s | speed %+.2f rad/s | Z pulses %lu, Z error %ld\n",
                 static_cast<long>(snapshot.pendulum_encoder.raw_count), angle_text,
                 static_cast<double>(plant.pendulum_speed_radians_per_second),
                 static_cast<unsigned long>(snapshot.pendulum_encoder.index_event_count),
