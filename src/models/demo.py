@@ -81,7 +81,7 @@ OVERLAY_INTERVAL_SECONDS = 0.05
 
 HELP_LEFT = (
     "1 STOP\n2 LQR\n3 RL\nLeft/Right target (LQR/RL)\n"
-    "C center target\nA/D push pole\nJ/L jog motor\n"
+    "C center target\nA/D push pole (not RL)\nJ/L jog motor\n"
     "R reset hanging\nU reset upright\nSpace pause"
 )
 
@@ -425,7 +425,8 @@ class DemoControls:
         if self.requested_pole_push:
             direction = self.requested_pole_push
             self.requested_pole_push = 0
-            session.push_pole(direction)
+            if session.mode != MODE_RL:
+                session.push_pole(direction)
 
         if self.requested_jog:
             direction, self.requested_jog = self.requested_jog, 0
@@ -572,7 +573,7 @@ def main() -> None:
         description="Presentation demo: switch STOP / LQR / RL live and jog the cart.",
         epilog=(
             "Keys: 1 STOP, 2 LQR, 3 RL, Left/Right target, C center, "
-            "A/D push pole, J/L jog motor, "
+            "A/D push pole (not RL), J/L jog motor, "
             "R reset hanging, U reset near upright, Space pause."
         ),
     )
