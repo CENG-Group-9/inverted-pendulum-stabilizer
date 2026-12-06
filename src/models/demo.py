@@ -37,6 +37,7 @@ from rl.wrappers import (
     RL_CATCH_ENTER_ANGLE_RADIANS,
     RL_CATCH_ENTER_ANGULAR_SPEED_RADIANS_PER_SECOND,
 )
+from rl.td3_demo_controller import Td3DemoController
 from simulation import params
 from simulation.env import CartPoleEnv, wrap_angle_radians
 
@@ -79,7 +80,7 @@ STATUS_INTERVAL_SECONDS = 0.5
 OVERLAY_INTERVAL_SECONDS = 0.05
 
 HELP_LEFT = (
-    "1 STOP\n2 LQR\n3 RL\nLeft/Right target (LQR)\n"
+    "1 STOP\n2 LQR\n3 RL\nLeft/Right target (LQR/RL)\n"
     "C center target\nA/D push pole\nJ/L jog motor\n"
     "R reset hanging\nU reset upright\nSpace pause"
 )
@@ -302,7 +303,7 @@ class DemoSession:
                 self.reset(upright=False)
             return StepReport(True, self.end_reason, 0.0)
 
-        if isinstance(self.controller, LqrController):
+        if isinstance(self.controller, (LqrController, Td3DemoController)):
             command = self.controller.command(
                 self.env, target_cart_position_meters=self.target_cart_position_meters
             )
@@ -322,6 +323,11 @@ class DemoSession:
         self._last_pole_push_force_newtons = push_force
 
         _, _, terminated, _, info = self.env.step([command])
+        if isinstance(self.controller, Td3DemoController) and not terminated:
+            rl_reason = self.controller.termination_reason(self.env)
+            if rl_reason is not None:
+                terminated = True
+                info = dict(info, termination_reason=rl_reason)
         self.steps += 1
         # The 15 s episode time limit is ignored: the demo runs until it fails.
         if terminated:
@@ -335,7 +341,7 @@ class DemoSession:
         angle_degrees = math.degrees(wrap_angle_radians(state.pole_angle_radians))
         labels = [
             "Mode", "Phase", "Pole angle", "Cart position",
-            "Target (LQR only)", "Pole push", "Time",
+            "Target", "Pole push", "Time",
         ]
         phase = self.controller.phase
         values = [
@@ -434,7 +440,7 @@ def build_controllers() -> dict[str, Controller]:
         MODE_LQR: LqrController(),
     }
     try:
-        controllers[MODE_RL] = RlController()
+        controllers[MODE_RL] = Td3DemoController()
     except (ImportError, OSError) as error:
         print(f"RL mode disabled: {error}")
     return controllers
@@ -501,10 +507,10 @@ def draw_visual_guides(viewer, session, mujoco):
         scn.ngeom += 1
 
     # Display cart position and target in every mode.
-    # Target tracking works only in LQR mode.
+    # Target is supplied to both LQR and RL.
     x = float(session.env.state().cart_position_meters)
     target = float(session.target_cart_position_meters)
-    lqr_active = session.mode == MODE_LQR
+    lqr_active = session.mode in (MODE_LQR, MODE_RL)
 
     cyan = [0.08, 0.72, 1.0, 1.0]
     green = (
