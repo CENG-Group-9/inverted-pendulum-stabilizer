@@ -31,6 +31,8 @@ struct SystemStatus {
 
 inline constexpr std::string_view kDefaultSerialDevicePath = "/dev/ttyUSB0";
 inline constexpr int kDefaultSerialBaudRate = 115200;
+inline constexpr std::string_view kStartCommand = "S\n";
+inline constexpr std::string_view kResetCommand = "R\n";
 
 // One CSV line from the Arduino: cart position, cart velocity, rod angle, rod angular
 // velocity. Returns nullopt when the line is malformed.
@@ -282,6 +284,10 @@ class StatusController {
         is_controller_mode_pending_ = true;
     }
 
+    // Sent immediately; ignored when no device is connected.
+    void send_start_command() { send_control_command(kStartCommand); }
+    void send_reset_command() { send_control_command(kResetCommand); }
+
     [[nodiscard]] ControllerMode controller_mode() const { return controller_mode_; }
 
     // Applies new settings by restarting the reader thread.
@@ -320,6 +326,13 @@ class StatusController {
     bool is_controller_mode_pending_{true}; // send the initial selection on connect
     std::chrono::steady_clock::time_point demo_start_time_{};
     SystemStatus current_status_{};
+
+    void send_control_command(std::string_view command) {
+        if (!telemetry_source_.is_connected()) {
+            return;
+        }
+        telemetry_source_.send_command(std::string{command});
+    }
 
     // A live sample proves the sketch is running, not still in the bootloader.
     void send_pending_controller_mode() {

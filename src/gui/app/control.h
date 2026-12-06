@@ -35,6 +35,21 @@ class ControlWindow {
             is_mode_changed = true;
         }
 
+        ImGui::SeparatorText("Session control");
+        const bool is_device_connected = status_controller.is_telemetry_connected();
+        ImGui::BeginDisabled(!is_device_connected);
+        if (ImGui::Button("Start")) {
+            status_controller.send_start_command();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Reset")) {
+            status_controller.send_reset_command();
+        }
+        ImGui::EndDisabled();
+        if (!is_device_connected) {
+            ImGui::TextDisabled("Connect a device to send commands.");
+        }
+
         ImGui::End();
     }
 };
