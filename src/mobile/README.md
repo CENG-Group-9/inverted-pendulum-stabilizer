@@ -33,7 +33,7 @@ Text lines, comma separated, ending with `\n`, SI units.
 | Direction | Line | Meaning |
 |---|---|---|
 | Phone → ESP32 | `S` | Start with the selected controller (swing up, then balance) |
-| Phone → ESP32 | `R` | Reset: stop, clear the fault, back to idle |
+| Phone → ESP32 | `R` | Reset: stop, clear the fault, drive the cart back to the centre, idle |
 | Phone → ESP32 | `C,x` | Controller: 0 = RL, 1 = LQR (idle only) |
 | Phone → ESP32 | `T,x` | Target position in m; sent every 50 ms while the gyro or a Left / Right button is active, even when unchanged |
 | ESP32 → Phone | `x,x_dot,theta,theta_dot,target,method,state` | m, m/s, rad (0 upright), rad/s, m, 0 = RL / 1 = LQR, 0 = idle / 1 = swing-up / 2 = balancing / 3 = fault; 50 Hz |

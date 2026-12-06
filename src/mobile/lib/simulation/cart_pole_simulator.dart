@@ -73,6 +73,8 @@ class CartPoleSimulator {
   // Swing-up centring phase (Start from a hanging rod): the cart goes to 0 gently first.
   bool _centring = false;
   double _centredSeconds = 0;
+  // After Reset the cart drives back to 0 in idle, then the driver switches off.
+  bool _returningHome = false;
   PendulumMode _mode;
   // Only for the telemetry: the model always balances with LQR.
   ControllerKind _controller = ControllerKind.lqr;
@@ -137,6 +139,7 @@ class CartPoleSimulator {
     switch (command.kind) {
       case CommandKind.start:
         if (_mode != PendulumMode.idle) return;
+        _returningHome = false;
         if (_wrappedAngleDegreesAbsolute <= holdUprightMaxAngleDegrees) {
           _enterStabilize(0);
         } else {
@@ -145,6 +148,7 @@ class CartPoleSimulator {
       case CommandKind.reset:
         _mode = PendulumMode.idle;
         _centring = false;
+        _returningHome = true;
       case CommandKind.selectController:
         if (_mode == PendulumMode.idle) _controller = command.controller!;
       case CommandKind.setTarget:
@@ -224,6 +228,7 @@ class CartPoleSimulator {
     _appliedVoltageVolts = voltage;
     // Driven motor: back-EMF damping; driver off: gearbox drag.
     final damping = switch (_mode) {
+      _ when _returningHome => motorBackEmfDampingNewtonSecondsPerMeter,
       PendulumMode.idle ||
       PendulumMode.fault => idleDampingNewtonSecondsPerMeter,
       _ => motorBackEmfDampingNewtonSecondsPerMeter,
@@ -256,6 +261,12 @@ class CartPoleSimulator {
   void _updateModeTransitions() {
     final angleDegreesAbsolute =
         _wrap(_measuredAngleRadians).abs() * 180 / math.pi;
+    if (_returningHome &&
+        _measuredCartPositionMeters.abs() < centringDoneDistanceMeters &&
+        _estimatedCartVelocityMetersPerSecond.abs() <
+            centringDoneSpeedMetersPerSecond) {
+      _returningHome = false;
+    }
     if (_mode == PendulumMode.swingUp) {
       if (angleDegreesAbsolute > swingCatchArmAngleDegrees) _catchArmed = true;
       if (_centring) _updateCentring();
@@ -316,6 +327,9 @@ class CartPoleSimulator {
   double _commandedVoltage() {
     switch (_mode) {
       case PendulumMode.idle:
+        return _returningHome
+            ? _voltageForForce(_positionControlForce(0))
+            : 0;
       case PendulumMode.fault:
         return 0;
       case PendulumMode.stabilize:
@@ -502,7 +516,9 @@ class CartPoleSimulator {
   /// PWM ramp: the driven voltage cannot jump (12 V in 25 ms); a disabled driver drops it at once.
   double _slewVoltage(double wantedVolts) {
     final driverEnabled =
-        _mode == PendulumMode.stabilize || _mode == PendulumMode.swingUp;
+        _mode == PendulumMode.stabilize ||
+        _mode == PendulumMode.swingUp ||
+        _returningHome;
     if (!driverEnabled) return _slewedVoltageVolts = 0;
     const maxStep = voltageSlewVoltsPerSecond * integrationStepSeconds;
     _slewedVoltageVolts += (wantedVolts - _slewedVoltageVolts)

@@ -587,6 +587,35 @@ void main() {
       expect(_degrees(simulator.telemetry.rodAngleRadians).abs(), lessThan(10));
     });
 
+    for (final (name, mode, angle) in [
+      ('balancing', PendulumMode.stabilize, 2.0),
+      ('a fault', PendulumMode.fault, 120.0),
+    ]) {
+      test('Reset from $name drives the cart back to the centre in idle', () {
+        final simulator = CartPoleSimulator(
+          initialCartPositionMeters: 0.6 * railHalfTravelMeters,
+          initialRodAngleRadians: _radians(angle),
+          initialMode: mode,
+        );
+        simulator.handleCommand(const Command.reset());
+        expect(simulator.mode, PendulumMode.idle);
+        var sawOtherMode = false;
+        _run(
+          simulator,
+          8,
+          onStep: (telemetry) {
+            if (telemetry.mode != PendulumMode.idle) sawOtherMode = true;
+          },
+        );
+        expect(sawOtherMode, isFalse);
+        expect(simulator.telemetry.cartPositionMeters.abs(), lessThan(0.01));
+        // Home reached: the driver is off and the cart stays put.
+        final home = simulator.telemetry.cartPositionMeters;
+        _run(simulator, 2);
+        expect(simulator.telemetry.cartPositionMeters, closeTo(home, 0.005));
+      });
+    }
+
     test('Start while balancing is ignored and keeps the target', () {
       final simulator = CartPoleSimulator(
         initialRodAngleRadians: _radians(2),
