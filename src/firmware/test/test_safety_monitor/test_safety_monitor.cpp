@@ -87,6 +87,22 @@ void test_command_timeout_trips_without_feeding() {
     TEST_ASSERT_EQUAL(SafetyFault::CommandTimeout, fault);
 }
 
+void test_encoder_count_loss_trips() {
+    SafetyMonitor monitor{kLimits};
+    TEST_ASSERT_EQUAL(SafetyFault::EncoderCountLoss, monitor.evaluate(SafetyInput{1.0F, 5.0F, 0.2F, 5}, kTick));
+}
+
+void test_small_index_error_is_tolerated() {
+    SafetyMonitor monitor{kLimits};
+    TEST_ASSERT_EQUAL(SafetyFault::None, monitor.evaluate(SafetyInput{1.0F, 5.0F, 0.2F, -2}, kTick));
+}
+
+void test_infinite_position_limit_never_trips_on_position() {
+    const SafetyLimits unlimited{std::numeric_limits<float>::infinity(), 50.0F, 0.15F, 0.5F, 1.0F, 0.5F};
+    SafetyMonitor monitor{unlimited};
+    TEST_ASSERT_EQUAL(SafetyFault::None, monitor.evaluate(SafetyInput{1.0e6F, 5.0F, 0.2F}, kTick));
+}
+
 void test_fault_is_latched_until_reset() {
     SafetyMonitor monitor{kLimits};
     TEST_ASSERT_EQUAL(SafetyFault::PositionLimit, monitor.evaluate(SafetyInput{99.0F, 0.0F, 0.0F}, kTick));
@@ -107,6 +123,9 @@ int main() {
     RUN_TEST(test_low_duty_standing_still_is_not_a_stall);
     RUN_TEST(test_motion_resets_stall_timer);
     RUN_TEST(test_command_timeout_trips_without_feeding);
+    RUN_TEST(test_encoder_count_loss_trips);
+    RUN_TEST(test_small_index_error_is_tolerated);
+    RUN_TEST(test_infinite_position_limit_never_trips_on_position);
     RUN_TEST(test_fault_is_latched_until_reset);
     return UNITY_END();
 }

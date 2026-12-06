@@ -42,6 +42,11 @@ SafetyFault SafetyMonitor::evaluate(const SafetyInput& input, float elapsed_seco
         return fault_;
     }
 
+    if (std::abs(input.index_error_counts) > limits_.max_index_error_counts) {
+        fault_ = SafetyFault::EncoderCountLoss;
+        return fault_;
+    }
+
     const bool is_driving{std::abs(input.applied_duty_ratio) >= limits_.stall_duty_ratio_threshold};
     const bool is_standing_still{std::abs(input.speed_radians_per_second) < limits_.stall_speed_radians_per_second};
     seconds_stalled_ = (is_driving && is_standing_still) ? seconds_stalled_ + safe_elapsed_seconds : 0.0F;
@@ -87,6 +92,8 @@ const char* to_string(SafetyFault fault) {
         return "StallOrEncoderFailure";
     case SafetyFault::CommandTimeout:
         return "CommandTimeout";
+    case SafetyFault::EncoderCountLoss:
+        return "EncoderCountLoss";
     }
     return "Unknown";
 }

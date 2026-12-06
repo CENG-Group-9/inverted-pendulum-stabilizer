@@ -41,6 +41,11 @@ ShaftState ShaftTracker::update(std::int32_t raw_count, float elapsed_seconds) {
     return ShaftState{position_radians, filtered_speed_radians_per_second_};
 }
 
+void ShaftTracker::rezero() {
+    is_initialized_ = false;
+    filtered_speed_radians_per_second_ = 0.0F;
+}
+
 float ShaftTracker::radians_per_count() const {
     return radians_per_count_;
 }

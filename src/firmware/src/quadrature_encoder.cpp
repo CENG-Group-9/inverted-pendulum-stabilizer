@@ -1,5 +1,6 @@
 #include "quadrature_encoder.h"
 
+#include "esp_attr.h"
 #include "esp_err.h"
 
 namespace pendulum::firmware {
@@ -28,9 +29,27 @@ void configure_channel(pcnt_unit_handle_t unit, gpio_num_t edge_pin, gpio_num_t 
                                                   PCNT_CHANNEL_LEVEL_ACTION_INVERSE));
 }
 
+// Z için GPIO kesme servisi tek sefer kurulur; zaten kuruluysa sorun değildir
+void install_gpio_interrupt_service() {
+    const esp_err_t result{gpio_install_isr_service(0)};
+    if (result != ESP_OK && result != ESP_ERR_INVALID_STATE) {
+        ESP_ERROR_CHECK(result);
+    }
+}
+
 } // namespace
 
-QuadratureEncoder::QuadratureEncoder(const QuadratureEncoderPins& pins) {
+// Z darbesinin düşen kenarında (NPN çıkışı iletime geçerken) o anki sayım kaydedilir
+void IRAM_ATTR QuadratureEncoder::index_interrupt_handler(void* argument) {
+    auto* const encoder{static_cast<QuadratureEncoder*>(argument)};
+    int raw_count{0};
+    if (pcnt_unit_get_count(encoder->unit_, &raw_count) == ESP_OK) {
+        encoder->index_count_.store(static_cast<std::int32_t>(raw_count), std::memory_order_relaxed);
+        encoder->index_event_count_.fetch_add(1U, std::memory_order_release);
+    }
+}
+
+QuadratureEncoder::QuadratureEncoder(const QuadratureEncoderPins& pins) : pins_{pins}, index_pin_{pins.index} {
     pcnt_unit_config_t unit_config{};
     unit_config.low_limit = kCounterLowLimit;
     unit_config.high_limit = kCounterHighLimit;
@@ -51,9 +70,23 @@ QuadratureEncoder::QuadratureEncoder(const QuadratureEncoderPins& pins) {
     ESP_ERROR_CHECK(pcnt_unit_enable(unit_));
     ESP_ERROR_CHECK(pcnt_unit_clear_count(unit_));
     ESP_ERROR_CHECK(pcnt_unit_start(unit_));
+
+    if (index_pin_ != GPIO_NUM_NC) {
+        gpio_config_t index_config{};
+        index_config.pin_bit_mask = 1ULL << static_cast<std::uint32_t>(index_pin_);
+        index_config.mode = GPIO_MODE_INPUT;
+        index_config.pull_up_en = GPIO_PULLUP_ENABLE;
+        index_config.intr_type = GPIO_INTR_NEGEDGE;
+        ESP_ERROR_CHECK(gpio_config(&index_config));
+        install_gpio_interrupt_service();
+        ESP_ERROR_CHECK(gpio_isr_handler_add(index_pin_, index_interrupt_handler, this));
+    }
 }
 
 QuadratureEncoder::~QuadratureEncoder() {
+    if (index_pin_ != GPIO_NUM_NC) {
+        ESP_ERROR_CHECK(gpio_isr_handler_remove(index_pin_));
+    }
     ESP_ERROR_CHECK(pcnt_unit_stop(unit_));
     ESP_ERROR_CHECK(pcnt_unit_disable(unit_));
     ESP_ERROR_CHECK(pcnt_del_channel(channel_a_));
@@ -67,6 +100,21 @@ std::optional<std::int32_t> QuadratureEncoder::count() const {
         return std::nullopt;
     }
     return static_cast<std::int32_t>(raw_count);
+}
+
+std::uint8_t QuadratureEncoder::pin_levels() const {
+    const int level_a{gpio_get_level(pins_.channel_a)};
+    const int level_b{gpio_get_level(pins_.channel_b)};
+    const int level_index{pins_.index == GPIO_NUM_NC ? 0 : gpio_get_level(pins_.index)};
+    return static_cast<std::uint8_t>(level_a | (level_b << 1) | (level_index << 2));
+}
+
+std::uint32_t QuadratureEncoder::index_event_count() const {
+    return index_event_count_.load(std::memory_order_acquire);
+}
+
+std::int32_t QuadratureEncoder::index_count() const {
+    return index_count_.load(std::memory_order_relaxed);
 }
 
 } // namespace pendulum::firmware

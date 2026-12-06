@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstdint>
+
 namespace pendulum::firmware {
 
 enum class SafetyFault {
@@ -9,6 +11,7 @@ enum class SafetyFault {
     Overspeed,
     StallOrEncoderFailure,
     CommandTimeout,
+    EncoderCountLoss,
 };
 
 struct SafetyLimits {
@@ -21,12 +24,16 @@ struct SafetyLimits {
     float stall_timeout_seconds;
     // Bu süre boyunca yeni komut gelmezse motor kesilir
     float command_timeout_seconds;
+    // İki Z darbesi arasında kabul edilen en fazla sayım sapması
+    std::int32_t max_index_error_counts{2};
 };
 
 struct SafetyInput {
     float position_radians;
     float speed_radians_per_second;
     float applied_duty_ratio;
+    // Sarkaç encoder'ının Z kontrolünden gelen sapma; Z yoksa 0
+    std::int32_t index_error_counts{0};
 };
 
 // Güvenlik kararlarını verir; ilk hata kilitlenir ve reset() ile temizlenir

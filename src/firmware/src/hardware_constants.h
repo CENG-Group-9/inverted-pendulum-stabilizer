@@ -15,6 +15,14 @@ inline constexpr std::int32_t kGearboxReductionRatio{10};
 inline constexpr std::int32_t kCountsPerOutputRevolution{
     kEncoderPulsesPerMotorRevolution * kQuadratureEdgesPerPulse * kGearboxReductionRatio};
 
+// Omron E6B2-CWZ6C 600 P/R; A ve B'nin 4 kenarı sayılır
+inline constexpr std::int32_t kPendulumEncoderPulsesPerRevolution{600};
+inline constexpr std::int32_t kPendulumCountsPerRevolution{kPendulumEncoderPulsesPerRevolution *
+                                                           kQuadratureEdgesPerPulse};
+// Z darbesinde sarkacın dik yukarıya göre açısı; ilk kalibrasyonda ölçülüp güncellenir
+inline constexpr float kPendulumIndexAngleRadians{0.0F};
+inline constexpr std::int32_t kPendulumEncoderDirectionSign{1};
+
 // +1: ileri duty sayımı artırır, -1: azaltır; ilk testte doğrulanır
 inline constexpr std::int32_t kCartEncoderDirectionSign{1};
 

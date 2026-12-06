@@ -18,6 +18,9 @@ public:
     // İlk çağrı konum sıfırını belirler; sonrakiler hız süzgecini günceller
     [[nodiscard]] ShaftState update(std::int32_t raw_count, float elapsed_seconds);
 
+    // Sıfır noktasını unutur; bir sonraki update() yeni sıfırı belirler
+    void rezero();
+
     [[nodiscard]] float radians_per_count() const;
 
 private:
