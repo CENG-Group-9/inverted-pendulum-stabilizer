@@ -1,0 +1,377 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<title>Bağlantı şeması</title>
+<!-- Kaynak dosya: wiring_diagram.pdf bundan üretilir (Chromium "Yazdır → PDF", A4, kenar boşluğu yok).
+     Pinler src/pin_config.h ile birebir aynı olmalıdır. -->
+<style>
+  :root {
+    --ink: #1d1d1f; --muted: #6b6b70; --line: #d6d6db;
+    --v5: #d93025; --v33: #e8890c; --gnd: #333; --pwm: #1a66c8; --en: #2e8540;
+    --esp-bg: #eaf4ea; --esp-bd: #5f8f63; --drv-bg: #fdf3e1; --drv-bd: #b98a3e;
+    --enc-bg: #eaf0fb; --enc-bd: #6d87b8; --pwr-bg: #f4f4f4; --led-bg: #fdecec; --led-bd: #c86a6a;
+  }
+  @page { size: A4; margin: 0; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: #fff; color: var(--ink);
+    font-family: "Helvetica Neue", Helvetica, Arial, sans-serif; font-size: 10.5pt; line-height: 1.4; }
+  .page { width: 210mm; height: 297mm; padding: 14mm 12mm 12mm; page-break-after: always; overflow: hidden; }
+  .page:last-child { page-break-after: auto; }
+  h1 { font-size: 21pt; margin: 0 0 2px; letter-spacing: -.3px; }
+  .sub { color: var(--muted); font-size: 9.5pt; margin-bottom: 14px; }
+  code { font-family: Menlo, Consolas, monospace; font-size: 8.5pt; background: #eef0f3; padding: 1px 4px; border-radius: 3px; }
+  h2 { font-size: 12pt; margin: 12px 0 5px; padding-bottom: 4px; border-bottom: 2px solid #2e6b46; }
+  table { width: 100%; border-collapse: collapse; font-size: 8.6pt; }
+  th { background: #f0f2f0; text-align: left; font-weight: 600; }
+  th, td { border: 1px solid var(--line); padding: 2.5px 7px; vertical-align: top; }
+  .note { border-left: 4px solid var(--v33); background: #fdf4e6; padding: 7px 10px; margin: 10px 0; font-size: 9.5pt; }
+  .warn { border-left: 4px solid var(--v5); background: #fdecec; padding: 7px 10px; margin: 10px 0; font-size: 9.5pt; }
+  .new { border-left: 4px solid var(--pwm); background: #eaf1fb; padding: 7px 10px; margin: 10px 0; font-size: 9.5pt; }
+  .legend { display: flex; gap: 18px; font-size: 9.5pt; margin: 8px 0 4px; }
+  .legend span::before { content: ""; display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 5px; vertical-align: -1px; background: var(--c); }
+  ul { margin: 4px 0; padding-left: 18px; font-size: 9.5pt; }
+  li { margin: 2px 0; }
+  .tag { display: inline-block; font-size: 7.5pt; font-weight: 700; color: #fff; border-radius: 8px; padding: 0 6px; }
+  svg text { font-family: "Helvetica Neue", Helvetica, Arial, sans-serif; }
+  .dim { color: var(--muted); }
+</style>
+</head>
+<body>
+
+<!-- ===================== SAYFA 1: ŞEMA ===================== -->
+<section class="page">
+  <h1>Ters Sarkaç – Bağlantı Şeması</h1>
+  <div class="sub">Firmware · ESP32-S3-WROOM-1 N16R8 (ESP32-S3-DevKitC-1) · 6 Aralık 2026 · pinler <code>src/pin_config.h</code> ile uyumludur</div>
+
+  <svg viewBox="0 0 760 540" width="100%">
+    <defs>
+      <style>
+        .box { stroke-width: 1.2; rx: 6; }
+        .t { font-size: 9px; font-weight: 700; }
+        .s { font-size: 7.5px; fill: #6b6b70; }
+        .p { font-size: 7.5px; font-weight: 600; }
+        .w { stroke-width: 2.2; fill: none; }
+        .rt { font-size: 6.5px; font-weight: 700; fill: #fff; }
+        .res { font-size: 6.5px; fill: #8a5a00; }
+        .resv { font-size: 7px; fill: #8a8a90; }
+      </style>
+    </defs>
+
+    <!-- ESP32-S3 -->
+    <rect class="box" x="290" y="10" width="190" height="510" fill="var(--esp-bg)" stroke="var(--esp-bd)"/>
+    <text class="t" x="385" y="26" text-anchor="middle">ESP32-S3-DevKitC-1</text>
+    <text class="s" x="385" y="37" text-anchor="middle">WROOM-1 N16R8 · 16 MB flash · 8 MB PSRAM</text>
+
+    <!-- BTS7960 -->
+    <rect class="box" x="20" y="45" width="190" height="200" fill="var(--drv-bg)" stroke="var(--drv-bd)"/>
+    <text class="t" x="115" y="62" text-anchor="middle">BTS7960 sürücü</text>
+    <text class="s" x="115" y="72" text-anchor="middle">yüksek akım modülü (43 A)</text>
+    <g class="p" text-anchor="end">
+      <text x="200" y="93">RPWM</text><text x="200" y="118">LPWM</text>
+      <text x="200" y="143">R_EN</text><text x="200" y="168">L_EN</text>
+      <text x="200" y="203">VCC</text><text x="200" y="228">GND</text>
+    </g>
+    <g class="p">
+      <text x="298" y="93">GPIO11</text><text x="298" y="118">GPIO12</text>
+      <text x="298" y="143">GPIO13</text><text x="298" y="168">GPIO10</text>
+      <text x="298" y="203">5V</text><text x="298" y="228">GND</text>
+      <text x="298" y="263">3V3</text>
+    </g>
+    <path class="w" d="M210 90 H290" stroke="var(--pwm)"/>
+    <path class="w" d="M210 115 H290" stroke="var(--pwm)"/>
+    <path class="w" d="M210 140 H290" stroke="var(--en)"/>
+    <path class="w" d="M210 165 H290" stroke="var(--en)"/>
+    <path class="w" d="M210 200 H290" stroke="var(--v5)"/>
+    <path class="w" d="M210 225 H290" stroke="var(--gnd)"/>
+    <rect x="222" y="194" width="46" height="12" rx="6" fill="var(--v5)"/><text class="rt" x="245" y="202.5" text-anchor="middle">5V RAYI</text>
+    <rect x="222" y="219" width="46" height="12" rx="6" fill="var(--gnd)"/><text class="rt" x="245" y="227.5" text-anchor="middle">GND RAYI</text>
+    <path class="w" d="M250 260 H290" stroke="var(--v33)"/>
+    <rect x="222" y="254" width="46" height="12" rx="6" fill="var(--v33)"/><text class="rt" x="245" y="262.5" text-anchor="middle">3V3 RAYI</text>
+    <text class="s" x="30" y="240">güç terminalleri ↓</text>
+
+    <!-- Güç terminalleri, PSU, motor -->
+    <g class="p" text-anchor="middle">
+      <text x="45" y="258">B+</text><text x="85" y="258">B−</text>
+      <text x="145" y="258">M+</text><text x="185" y="258">M−</text>
+    </g>
+    <path d="M45 245 V290 M85 245 V290" stroke="#555" stroke-width="1.5"/>
+    <path d="M145 245 V290 M185 245 V290" stroke="#555" stroke-width="1.5"/>
+    <rect class="box" x="25" y="290" width="80" height="45" fill="var(--pwr-bg)" stroke="#999"/>
+    <text class="t" x="65" y="306" text-anchor="middle">PSU</text>
+    <text class="s" x="65" y="317" text-anchor="middle">12 V</text>
+    <text class="p" x="45" y="329" text-anchor="middle" fill="var(--v5)">+V</text><text class="p" x="85" y="329" text-anchor="middle">−V</text>
+    <rect class="box" x="120" y="290" width="90" height="45" fill="var(--pwr-bg)" stroke="#999"/>
+    <text class="t" x="165" y="306" text-anchor="middle">DC motor</text>
+    <text class="s" x="165" y="317" text-anchor="middle">JGB37-520 · 12 V</text>
+    <text class="s" x="145" y="329" text-anchor="middle">kırmızı</text><text class="s" x="185" y="329" text-anchor="middle">beyaz</text>
+
+    <!-- Ayrılmış (bağlı olmayan) pinler -->
+    <g>
+      <text class="resv" x="298" y="383">GPIO14</text><text class="resv" x="298" y="403">GPIO15</text>
+      <text class="resv" x="298" y="428">GPIO1</text><text class="resv" x="298" y="448">GPIO2</text>
+      <path d="M200 380 H290 M200 400 H290 M200 425 H290 M200 445 H290" stroke="#aaa" stroke-width="1.5" stroke-dasharray="3 3"/>
+      <text class="resv" x="196" y="383" text-anchor="end">limit switch sol</text>
+      <text class="resv" x="196" y="403" text-anchor="end">limit switch sağ</text>
+      <text class="resv" x="196" y="428" text-anchor="end">BTS7960 R_IS</text>
+      <text class="resv" x="196" y="448" text-anchor="end">BTS7960 L_IS</text>
+      <text class="resv" x="20" y="470">kesikli = pin ayrıldı, henüz bağlanmıyor</text>
+    </g>
+
+    <!-- USB -->
+    <rect x="300" y="470" width="170" height="40" rx="5" fill="#fff" stroke="var(--esp-bd)" stroke-dasharray="3 2"/>
+    <text class="p" x="385" y="485" text-anchor="middle">USB "UART" portu → PC</text>
+    <text class="s" x="385" y="497" text-anchor="middle">CP2102 · UART0 (GPIO43/44) · 115200</text>
+    <text class="s" x="385" y="506" text-anchor="middle">besleme + konsol buradan</text>
+
+    <!-- E6B2 -->
+    <rect class="box" x="570" y="45" width="175" height="200" fill="var(--enc-bg)" stroke="var(--enc-bd)"/>
+    <text class="t" x="740" y="62" text-anchor="end">Sarkaç encoder</text>
+    <text class="s" x="740" y="72" text-anchor="end">Omron E6B2-CWZ6C · 600 P/R</text>
+    <g class="p">
+      <text x="578" y="93">A · siyah</text><text x="578" y="118">B · beyaz</text>
+      <text x="578" y="143">Z · turuncu</text>
+      <text x="578" y="188">+V · kahverengi</text><text x="578" y="210">0 V · mavi</text>
+      <text x="578" y="232">Shield · çıplak bakır</text>
+    </g>
+    <g class="p" text-anchor="end">
+      <text x="472" y="93">GPIO4</text><text x="472" y="118">GPIO5</text><text x="472" y="143">GPIO16</text>
+    </g>
+    <path class="w" d="M480 90 H570" stroke="#111"/>
+    <path class="w" d="M480 115 H570" stroke="#9a9a9a"/>
+    <path class="w" d="M480 140 H570" stroke="var(--v33)"/>
+    <text x="525" y="157" text-anchor="middle" style="font-size:6.5px;font-weight:700;fill:#c26f00">A,B,Z → 4.7k pull-up → 3V3</text>
+    <path class="w" d="M545 185 H570" stroke="var(--v5)"/>
+    <path class="w" d="M545 207 H570" stroke="var(--gnd)"/>
+    <path class="w" d="M545 229 H570" stroke="var(--gnd)"/>
+    <rect x="497" y="179" width="46" height="12" rx="6" fill="var(--v5)"/><text class="rt" x="520" y="187.5" text-anchor="middle">5V RAYI</text>
+    <rect x="497" y="201" width="46" height="12" rx="6" fill="var(--gnd)"/><text class="rt" x="520" y="209.5" text-anchor="middle">GND RAYI</text>
+    <rect x="497" y="223" width="46" height="12" rx="6" fill="var(--gnd)"/><text class="rt" x="520" y="231.5" text-anchor="middle">GND RAYI</text>
+
+    <!-- JGB37-520 encoder -->
+    <rect class="box" x="570" y="265" width="175" height="115" fill="var(--enc-bg)" stroke="var(--enc-bd)"/>
+    <text class="t" x="740" y="282" text-anchor="end">Araba encoder</text>
+    <text class="s" x="740" y="292" text-anchor="end">JGB37-520 · motor üzerinde (Hall)</text>
+    <g class="p">
+      <text x="578" y="313">A · sarı</text><text x="578" y="336">B · yeşil</text>
+      <text x="578" y="358">+ · mavi</text><text x="578" y="373">− · siyah</text>
+    </g>
+    <g class="p" text-anchor="end"><text x="472" y="313">GPIO6</text><text x="472" y="336">GPIO7</text></g>
+    <path class="w" d="M480 310 H570" stroke="#c9a400"/>
+    <path class="w" d="M480 333 H570" stroke="#2e8540"/>
+    <path class="w" d="M545 355 H570" stroke="var(--v33)"/>
+    <path class="w" d="M545 370 H570" stroke="var(--gnd)"/>
+    <rect x="497" y="349" width="46" height="12" rx="6" fill="var(--v33)"/><text class="rt" x="520" y="357.5" text-anchor="middle">3V3 RAYI</text>
+    <rect x="497" y="364" width="46" height="12" rx="6" fill="var(--gnd)"/><text class="rt" x="520" y="372.5" text-anchor="middle">GND RAYI</text>
+
+    <!-- Durum LED'i -->
+    <rect class="box" x="570" y="400" width="175" height="80" fill="var(--led-bg)" stroke="var(--led-bd)"/>
+    <text class="t" x="740" y="417" text-anchor="end">Durum LED'i</text>
+    <text class="s" x="740" y="427" text-anchor="end">harici 3–5 mm LED + 330 Ω</text>
+    <g class="p"><text x="578" y="448">anot (uzun bacak)</text><text x="578" y="470">katot (kısa bacak)</text></g>
+    <g class="p" text-anchor="end"><text x="472" y="448">GPIO21</text></g>
+    <path class="w" d="M480 445 H508 M536 445 H570" stroke="#7a3fb0"/>
+    <rect x="508" y="440" width="28" height="10" fill="#fff" stroke="#7a3fb0" stroke-width="1.5"/>
+    <text class="res" x="522" y="437" text-anchor="middle">330 Ω</text>
+    <path class="w" d="M545 467 H570" stroke="var(--gnd)"/>
+    <rect x="497" y="461" width="46" height="12" rx="6" fill="var(--gnd)"/><text class="rt" x="520" y="469.5" text-anchor="middle">GND RAYI</text>
+    <text class="s" x="657" y="494" text-anchor="middle">kart üstündeki RGB LED (GPIO48, WS2812) kullanılmaz</text>
+  </svg>
+
+  <div class="legend">
+    <span style="--c:var(--v5)">5 V</span><span style="--c:var(--v33)">3.3 V</span><span style="--c:var(--gnd)">GND</span>
+    <span style="--c:var(--pwm)">PWM</span><span style="--c:var(--en)">EN</span><span style="--c:#7a3fb0">LED</span>
+  </div>
+  <div class="note"><b>Nasıl okunur:</b> Renkli etiketli kısa çizgiler (<b>5V RAYI</b>, <b>3V3 RAYI</b>, <b>GND RAYI</b>) kabloların breadboard'daki ilgili güç rayına gittiğini gösterir; aynı isimli etiketler aynı rayda birleşir. Düz çizgiler doğrudan sinyal kablosudur.</div>
+  <div class="warn"><b>Önce güvenlik:</b> Kabloları <b>PSU kapalı ve USB çekili</b> iken bağla. PSU +V yalnız <b>B+</b>'ya, −V yalnız <b>B−</b>'ye gider; ESP32-S3'ün 5V/3V3 hatlarına ve GPIO'larına <b>asla</b> bağlanmaz.</div>
+  <div class="new"><b>Klasik ESP32 şemasından farkı:</b> kart ESP32-S3-DevKitC-1 (N16R8) oldu; bütün sinyal pinleri değişti, sarkaç Z hattı GPIO16'ya taşındı ve harici durum LED'i (GPIO21) eklendi. Eski GPIO25/26/27/23/32/33/21/18/19 kablolamasını kullanma.</div>
+</section>
+
+<!-- ===================== SAYFA 2: PİN TABLOSU ===================== -->
+<section class="page">
+  <h1>Pin tablosu</h1>
+  <div class="sub">Soldaki sütun ESP32-S3 pini; "Kart" sütunu DevKitC-1 üzerindeki header ve sırasıdır (J1 = sol, J3 = sağ, USB'ler aşağıda; 1 = en üst). Takmadan önce kartın baskısından doğrula.</div>
+
+  <h2>Motor sürücü (BTS7960)</h2>
+  <table>
+    <tr><th style="width:15%">ESP32-S3 pini</th><th style="width:11%">Kart</th><th style="width:16%">Sürücü pini</th><th>Açıklama</th></tr>
+    <tr><td>GPIO11</td><td>J1-17</td><td>RPWM</td><td>İleri yönde PWM (20 kHz, LEDC kanal 0)</td></tr>
+    <tr><td>GPIO12</td><td>J1-18</td><td>LPWM</td><td>Geri yönde PWM (LEDC kanal 1)</td></tr>
+    <tr><td>GPIO13</td><td>J1-19</td><td>R_EN</td><td>Sağ yarım köprü açma/kapama (kodda pull-down)</td></tr>
+    <tr><td>GPIO10</td><td>J1-16</td><td>L_EN</td><td>Sol yarım köprü açma/kapama (kodda pull-down)</td></tr>
+    <tr><td>5V</td><td>J1-21</td><td>VCC</td><td>Yalnız kartın lojik devresi (birkaç mA), 5V RAYI üzerinden</td></tr>
+    <tr><td>GND</td><td>J1-22</td><td>GND</td><td>Ortak toprak, şart</td></tr>
+    <tr><td>—</td><td>—</td><td>R_IS, L_IS</td><td>Boş bırakılır (akım ölçümü sonra; GPIO1/2 ayrıldı)</td></tr>
+  </table>
+
+  <h2>Motor gücü (ESP32-S3'e bağlanmaz)</h2>
+  <table>
+    <tr><th style="width:30%">Kaynak</th><th>Hedef</th></tr>
+    <tr><td>PSU +V (12 V)</td><td>BTS7960 B+</td></tr>
+    <tr><td>PSU −V</td><td>BTS7960 B−</td></tr>
+    <tr><td>BTS7960 M+ / M−</td><td>Motor kırmızı / beyaz (yer değişirse dönüş yönü değişir)</td></tr>
+  </table>
+
+  <h2>Sarkaç encoder'ı (Omron E6B2-CWZ6C, 600 P/R)</h2>
+  <table>
+    <tr><th style="width:26%">Encoder kablosu</th><th style="width:14%">Nereye</th><th style="width:10%">Kart</th><th>Not</th></tr>
+    <tr><td>Kahverengi (+V)</td><td>5V RAYI</td><td>—</td><td>5–24 V ister; 3.3 V ile çalışmaz</td></tr>
+    <tr><td>Mavi (0 V)</td><td>GND RAYI</td><td>—</td><td></td></tr>
+    <tr><td>Siyah (A)</td><td>GPIO4</td><td>J1-4</td><td>4.7 kΩ pull-up → 3V3</td></tr>
+    <tr><td>Beyaz (B)</td><td>GPIO5</td><td>J1-5</td><td>4.7 kΩ pull-up → 3V3</td></tr>
+    <tr><td>Turuncu (Z)</td><td>GPIO16</td><td>J1-9</td><td>4.7 kΩ pull-up → 3V3 (indeks darbesi, kesmeyle okunur)</td></tr>
+    <tr><td>Shield (çıplak bakır tel)</td><td>GND RAYI</td><td>—</td><td>Kablo ekranı; datasheet: GND'ye bağlanır</td></tr>
+  </table>
+
+  <h2>Araba encoder'ı (JGB37-520, motor üzerinde)</h2>
+  <table>
+    <tr><th style="width:26%">Motor kablosu</th><th style="width:14%">Nereye</th><th style="width:10%">Kart</th><th>Not</th></tr>
+    <tr><td>Mavi (+)</td><td>3V3 RAYI</td><td>—</td><td>3.3–5 V kabul eder; 3.3 V seçildi</td></tr>
+    <tr><td>Siyah (−)</td><td>GND RAYI</td><td>—</td><td></td></tr>
+    <tr><td>Sarı (A)</td><td>GPIO6</td><td>J1-6</td><td>İç pull-up kodda açık</td></tr>
+    <tr><td>Yeşil (B)</td><td>GPIO7</td><td>J1-7</td><td>İç pull-up kodda açık</td></tr>
+  </table>
+
+  <h2>Durum LED'i</h2>
+  <table>
+    <tr><th style="width:26%">Bağlantı</th><th style="width:14%">Nereye</th><th style="width:10%">Kart</th><th>Not</th></tr>
+    <tr><td>330 Ω direnç → LED anot (uzun bacak)</td><td>GPIO21</td><td>J3-18</td><td>0,5 sn'de bir yanıp söner = firmware çalışıyor</td></tr>
+    <tr><td>LED katot (kısa bacak)</td><td>GND RAYI</td><td>—</td><td>Kart üstündeki RGB LED WS2812'dir, düz GPIO ile yanmaz</td></tr>
+  </table>
+
+  <h2>Ayrılmış ama bağlı olmayan pinler</h2>
+  <table>
+    <tr><th style="width:24%">GPIO</th><th style="width:16%">Kart</th><th>Görev</th></tr>
+    <tr><td>GPIO14, GPIO15</td><td>J1-20, J1-8</td><td>Limit switch sol / sağ (henüz elde yok)</td></tr>
+    <tr><td>GPIO1, GPIO2</td><td>J3-4, J3-5</td><td>BTS7960 R_IS / L_IS akım ölçümü (ADC1; şimdilik bağlanmayacak)</td></tr>
+  </table>
+</section>
+
+<!-- ===================== SAYFA 3: PULL-UP ===================== -->
+<section class="page">
+  <h1>Sarkaç encoder'ı: pull-up direnci</h1>
+  <div class="sub">Neden gerekli ve nasıl bağlanır</div>
+
+  <svg viewBox="0 0 760 330" width="100%">
+    <rect x="20" y="10" width="190" height="300" rx="6" fill="var(--enc-bg)" stroke="var(--enc-bd)" stroke-width="1.2"/>
+    <text x="115" y="26" text-anchor="middle" style="font-size:9px;font-weight:700">E6B2-CWZ6C</text>
+    <text x="115" y="37" text-anchor="middle" style="font-size:7.5px;fill:#6b6b70">NPN open-collector çıkış</text>
+    <rect x="555" y="10" width="185" height="245" rx="6" fill="var(--esp-bg)" stroke="var(--esp-bd)" stroke-width="1.2"/>
+    <text x="647" y="26" text-anchor="middle" style="font-size:9px;font-weight:700">ESP32-S3-DevKitC-1</text>
+
+    <g id="ch">
+    </g>
+    <!-- A -->
+    <g style="font-size:7.5px;font-weight:600">
+      <text x="200" y="77" text-anchor="end">A · siyah</text>
+      <text x="565" y="77">GPIO4</text>
+      <text x="200" y="142" text-anchor="end">B · beyaz</text>
+      <text x="565" y="142">GPIO5</text>
+      <text x="200" y="207" text-anchor="end">Z · turuncu</text>
+      <text x="565" y="207">GPIO16</text>
+    </g>
+    <path d="M210 74 H555" stroke="#111" stroke-width="2.2"/>
+    <path d="M210 139 H555" stroke="#9a9a9a" stroke-width="2.2"/>
+    <path d="M210 204 H555" stroke="var(--v33)" stroke-width="2.2"/>
+    <!-- dirençler -->
+    <g stroke="#b56d00" stroke-width="1.4" fill="#fff">
+      <path d="M380 74 V64"/><rect x="375" y="44" width="10" height="20"/><path d="M380 44 V36"/>
+      <path d="M380 139 V129"/><rect x="375" y="109" width="10" height="20"/><path d="M380 109 V101"/>
+      <path d="M380 204 V194"/><rect x="375" y="174" width="10" height="20"/><path d="M380 174 V166"/>
+    </g>
+    <g fill="#111"><circle cx="380" cy="74" r="2.5"/><circle cx="380" cy="139" r="2.5"/><circle cx="380" cy="204" r="2.5"/></g>
+    <g>
+      <rect x="390" y="30" width="46" height="12" rx="6" fill="var(--v33)"/><text x="413" y="38.5" text-anchor="middle" style="font-size:6.5px;font-weight:700;fill:#fff">3V3 RAYI</text>
+      <rect x="390" y="95" width="46" height="12" rx="6" fill="var(--v33)"/><text x="413" y="103.5" text-anchor="middle" style="font-size:6.5px;font-weight:700;fill:#fff">3V3 RAYI</text>
+      <rect x="390" y="160" width="46" height="12" rx="6" fill="var(--v33)"/><text x="413" y="168.5" text-anchor="middle" style="font-size:6.5px;font-weight:700;fill:#fff">3V3 RAYI</text>
+      <text x="390" y="57" style="font-size:6.5px;fill:#8a5a00">4.7 kΩ</text>
+      <text x="390" y="122" style="font-size:6.5px;fill:#8a5a00">4.7 kΩ</text>
+      <text x="390" y="187" style="font-size:6.5px;fill:#8a5a00">4.7 kΩ</text>
+    </g>
+    <!-- transistör anahtar sembolü -->
+    <g stroke="#333" stroke-width="1.2" fill="none">
+      <path d="M45 66 V74 L55 84 M45 90 V98"/><path d="M45 131 V139 L55 149 M45 155 V163"/><path d="M45 196 V204 L55 214 M45 220 V228"/>
+    </g>
+    <g style="font-size:6.5px;fill:#6b6b70">
+      <text x="60" y="94">çeker → 0 V</text><text x="60" y="159">çeker → 0 V</text><text x="60" y="224">çeker → 0 V</text>
+    </g>
+    <g style="font-size:7.5px;font-weight:600" text-anchor="end">
+      <text x="200" y="252">+V · kahverengi</text><text x="200" y="272">0 V · mavi</text><text x="200" y="292">Shield · çıplak bakır</text>
+    </g>
+    <path d="M210 249 H240" stroke="var(--v5)" stroke-width="2.2"/><path d="M210 269 H240" stroke="var(--gnd)" stroke-width="2.2"/><path d="M210 289 H240" stroke="var(--gnd)" stroke-width="2.2"/>
+    <rect x="240" y="243" width="46" height="12" rx="6" fill="var(--v5)"/><text x="263" y="251.5" text-anchor="middle" style="font-size:6.5px;font-weight:700;fill:#fff">5V RAYI</text>
+    <rect x="240" y="263" width="46" height="12" rx="6" fill="var(--gnd)"/><text x="263" y="271.5" text-anchor="middle" style="font-size:6.5px;font-weight:700;fill:#fff">GND RAYI</text>
+    <rect x="240" y="283" width="46" height="12" rx="6" fill="var(--gnd)"/><text x="263" y="291.5" text-anchor="middle" style="font-size:6.5px;font-weight:700;fill:#fff">GND RAYI</text>
+    <text x="115" y="325" text-anchor="middle" style="font-size:6.5px;fill:#6b6b70">(encoder içindeki transistör anahtarı hattı yalnızca GND'ye çekebilir)</text>
+  </svg>
+
+  <h2>Mantık</h2>
+  <ul>
+    <li>E6B2-CWZ6C'nin çıkışı <b>NPN open-collector</b>: içindeki transistör hattı yalnızca <b>GND'ye çekebilir</b> (0), kendi başına 1 üretemez.</li>
+    <li>Transistör açıkken hat <b>havada</b> kalır. <b>Direnç</b> hattı yavaşça 3.3 V'a çekerek net bir <b>1</b> sağlar.</li>
+    <li>Transistör kapanınca hat doğrudan GND'ye bağlanır, direnç zayıf olduğu için <b>0</b> kazanır (akım ≈ 3.3 V / 4.7 kΩ ≈ 0.7 mA).</li>
+    <li>Direnç <b>3.3 V'a</b> bağlanır; 5 V'a bağlanırsa GPIO'ya 5 V basılır ve pin zarar görür. ESP32-S3 pinleri <b>5 V toleranslı değildir</b>.</li>
+  </ul>
+
+  <h2>Bağlama kuralları</h2>
+  <ul>
+    <li>Direnç encoder ile GPIO <b>arasına seri girmez</b>. Sinyal hattından 3.3 V'a giden <b>yan koldur</b>.</li>
+    <li><b>Her sinyal (A, B, Z) için ayrı direnç</b> gerekir, toplam 3 adet. Tek direnç üç hattı birleştirir ve okuma bozulur.</li>
+    <li>Değer: <b>4.7 kΩ</b> (sarı–mor–kırmızı–altın). 2.2–10 kΩ arası da çalışır.</li>
+    <li>Breadboard'da aynı sütundaki delikler bağlıdır: encoder kablosu, GPIO kablosu ve direncin bir ucu aynı sütuna, direncin diğer ucu 3.3 V rayına.</li>
+    <li>Firmware A, B ve Z için ESP32-S3'ün <b>iç pull-up</b>'ını da açar (~45 kΩ). Harici 4.7 kΩ onunla paralel çalışır, sorun olmaz. Direnç yoksa iç pull-up tek başına düşük hızda iş görür ama gürültüye daha açıktır.</li>
+    <li>PCNT girişlerinde 10 µs glitch filtresi açıktır; kısa gürültü darbeleri sayılmaz.</li>
+  </ul>
+</section>
+
+<!-- ===================== SAYFA 4: RAYLAR VE KONTROL ===================== -->
+<section class="page">
+  <h1>Güç rayları ve kontrol listesi</h1>
+  <div class="sub">Tek 5V, tek 3V3 pini bir breadboard rayına götürülür; yükler raydan beslenir</div>
+
+  <table>
+    <tr><th style="width:14%">Ray</th><th style="width:22%">ESP32-S3 kaynağı</th><th>Bağlı olanlar</th></tr>
+    <tr><td>5V RAYI</td><td>5V (J1-21)</td><td>BTS7960 VCC · E6B2 kahverengi (+V)</td></tr>
+    <tr><td>3V3 RAYI</td><td>3V3 (J1-1)</td><td>JGB37 mavi (+) · A/B/Z pull-up dirençlerinin üst uçları</td></tr>
+    <tr><td>GND RAYI</td><td>GND (J1-22)</td><td>BTS7960 GND · E6B2 mavi + shield (çıplak bakır tel) · JGB37 siyah · LED katodu</td></tr>
+  </table>
+  <ul>
+    <li>Toplam 5V akımı ≈ 100 mA (E6B2 en çok 80 mA); USB rahatça verir.</li>
+    <li>Kart USB'den beslenirken 5V pini USB'nin 5 V'unu verir (≈ 4.7–5 V). 5 V rayı ile 3.3 V rayı birbirine değmemeli. Breadboard'un ortada kopuk rayları köprülenmelidir.</li>
+    <li>Kartın iki USB-C girişi vardır: konsol ve yükleme için <b>"UART"</b> yazanı (CP2102) kullan. "USB" yazanı (yerel USB, GPIO19/20) bu firmware'de kullanılmıyor.</li>
+  </ul>
+
+  <h2>Bağladıktan sonra kontrol (USB takılı, PSU kapalı)</h2>
+  <table>
+    <tr><th style="width:34%">Ölçüm</th><th>Beklenen</th></tr>
+    <tr><td>5V RAYI – GND RAYI</td><td>≈ 5 V</td></tr>
+    <tr><td>3V3 RAYI – GND RAYI</td><td>≈ 3.3 V</td></tr>
+    <tr><td>GPIO4 / GPIO5 / GPIO16 – GND</td><td>≈ 3.3 V (encoder duruyorsa bazen 0 V, ikisi de normal). 5 V görülürse hemen USB'yi çek.</td></tr>
+    <tr><td>GPIO6 / GPIO7 – GND</td><td>≈ 3.3 V veya 0 V; asla 5 V değil</td></tr>
+    <tr><td>JGB37 mavi kablo</td><td>3V3 rayında olmalı, 5V rayında değil</td></tr>
+    <tr><td>E6B2 kahverengi kablo</td><td>5V rayında olmalı, 3V3 rayında değil</td></tr>
+    <tr><td>Durum LED'i (GPIO21)</td><td>Firmware yüklenince 0,5 sn'de bir yanıp söner</td></tr>
+  </table>
+
+  <h2>Uyarılar</h2>
+  <div class="warn" style="margin-top:6px">
+    <ul style="margin:0">
+      <li>B+/B− ters polarite korumasızdır; kart anında yanar. İki kez kontrol et.</li>
+      <li>Motor kablolarını encoder pinlerine bağlama (12 V, GPIO'yu yakar).</li>
+      <li>Açıkta kalan uçları (JGB37'nin encoder kabloları bağlı değilse, E6B2 shield bakır teli GND'ye bağlanmıyorsa) yalıt; M+/M−/B+ ile temas etmesin.</li>
+      <li>Test sırasında arabayı rayda serbest bırakma; limit switch henüz yok.</li>
+    </ul>
+  </div>
+  <div class="note">
+    <ul style="margin:0">
+      <li><b>ESP32-S3-WROOM-1 N16R8 pin kısıtları (datasheet):</b> GPIO26–32 modül içindeki flash/PSRAM'e, GPIO33–37 octal PSRAM'e bağlıdır, kullanılamaz. GPIO0/3/45/46 strapping pinidir, GPIO19/20 yerel USB'dir, GPIO43/44 UART0 konsoludur, GPIO48 kart üstündeki RGB LED'dir. Bu yüzden bu pinler seçilmedi; <code>pin_config.h</code> bunu derlemede <code>static_assert</code> ile denetler.</li>
+      <li>Klasik ESP32'deki "sadece giriş" pinleri (34–39) S3'te yoktur; seçilen bütün pinlerde iç pull-up/pull-down vardır.</li>
+      <li>PSU gerilimi motorun nominal gerilimini (12 V) aşmamalı. Tavsiye: PSU hattına ≈3–5 A sigorta, B+/B− yanına ≥25 V kondansatör.</li>
+      <li>JGB37-520 (12 V, 1000 RPM) stall akımı datasheet'e göre 2.3 A. Dişli oranı (10:1) motor etiketinden doğrulanmalıdır.</li>
+      <li>Sarkaç encoder'ının Z (GPIO16) hattı kesmeyle okunur; açı ofseti (<code>kPendulumIndexAngleRadians</code>) henüz kalibre edilmedi.</li>
+    </ul>
+  </div>
+</section>
+
+</body>
+</html>
