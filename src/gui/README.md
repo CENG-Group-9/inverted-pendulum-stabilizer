@@ -3,9 +3,10 @@
 Telemetry viewer and 3D digital twin for the inverted pendulum. GLFW + OpenGL,
 Dear ImGui and ImPlot, C++20.
 
-The GUI reads one CSV line per sample from the Arduino over USB, and sends the
-selected controller mode back on the same port. The control loop itself runs on
-the microcontroller; the GUI only displays and commands.
+The GUI reads one telemetry line per sample from the ESP32 over USB serial and
+sends Start, Reset and controller commands back on the same port. The control
+loop itself runs on the microcontroller; the GUI only displays and commands. It
+speaks the same protocol as the mobile app (see [Protocol](#protocol)).
 
 ## Requirements
 
@@ -83,12 +84,44 @@ The port and baud rate are chosen in the **Serial Port** window at runtime;
 `/dev/ttyUSB0` and 115200 are only the defaults. On Windows the dropdown lists
 `COM` ports instead.
 
-The board resets when the port is opened (DTR), so it comes up in its default
-mode. The GUI resends the selected mode once telemetry starts arriving, which is
-also after the Arduino bootloader has finished.
+Demo data drives the scene only when "Use demo data" is ticked or no port is
+open. An open port without fresh telemetry freezes the last sample and says
+"Port open, no valid telemetry", so a dead link never looks like a moving rig.
 
-Until a live sample arrives, the scene is driven by demo data, so the window is
-useful with no board attached.
+## Protocol
+
+Same wire format as the mobile app (`src/mobile` on `mobile-mermi`). Text lines,
+comma separated, ending in `\n`, SI units. Code: `app/protocol.h` (format),
+`app/command_session.h` (confirmation rules).
+
+| Direction | Line | Meaning |
+|---|---|---|
+| GUI → ESP32 | `S` | Start: balance at once if within 15° of upright, otherwise swing up first. Idle only |
+| GUI → ESP32 | `R` | Reset: stop, clear the fault, drive the cart back to the centre, idle. Never blocked |
+| GUI → ESP32 | `C,x` | Controller: 0 = RL, 1 = LQR. Idle only |
+| ESP32 → GUI | `x,x_dot,theta,theta_dot,target,method,state` | m, m/s, rad (0 upright), rad/s, m, 0 = RL / 1 = LQR, 0 idle / 1 swing-up / 2 balancing / 3 fault; 50 Hz |
+
+The GUI does not send `T,x` (cart target); only the phone moves the cart.
+
+- There is no ack and no heartbeat. A command is done when telemetry shows its
+  effect: Start → state 1 or 2, `C,x` → method x, Reset → state 0. Otherwise the
+  status line says "no confirmation" after 1 s.
+- Reset is resent every 200 ms until telemetry shows idle, at most 10 times,
+  then the GUI reports a failure.
+- Telemetry older than 500 ms counts as lost: state unknown, Start and the
+  controller buttons are disabled.
+- A line with a field count other than 7, a non-number, NaN or infinity, or an
+  unknown code is dropped.
+- The controller selection shows the device's method from telemetry; nothing is
+  sent automatically on connect.
+- GUI (serial) and phone (Wi-Fi) may be connected at the same time; the ESP32
+  applies the last command it receives.
+
+## Test
+
+```bash
+ctest --preset debug     # after building; protocol and confirmation tests
+```
 
 ## Formatting
 

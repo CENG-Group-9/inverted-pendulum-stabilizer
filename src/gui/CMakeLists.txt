@@ -25,3 +25,7 @@ target_compile_definitions(pendulum-gui PRIVATE
 target_include_directories(pendulum-gui PRIVATE libs libs/glad libs/imgui libs/implot libs/imgui/backends libs/KHR)
 target_link_libraries(pendulum-gui PRIVATE glfw OpenGL::GL assimp::assimp
     Threads::Threads PkgConfig::LIB_SERIALPORT)
+
+enable_testing()
+add_executable(protocol-test tests/protocol_test.cpp)
+add_test(NAME protocol-test COMMAND protocol-test)

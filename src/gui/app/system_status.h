@@ -6,7 +6,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstddef>
-#include <cstdio>
+#include <deque>
 #include <mutex>
 #include <numbers>
 #include <optional>
@@ -19,54 +19,15 @@
 #include <imgui.h>
 #include <libserialport.h>
 
-namespace pendulum::gui {
-struct SystemStatus {
-    double rod_angle_radians{0.0}; // 0 is upright
-    double rod_angular_velocity_radians_per_second{0.0};
-    double cart_position_meters{0.0}; // along the rail
-    double cart_velocity_meters_per_second{0.0};
-    double cart_acceleration_meters_per_second_squared{0.0};
-    double time_seconds{0.0};
-};
+#include "command_session.h"
+#include "protocol.h"
 
+namespace pendulum::gui {
 inline constexpr std::string_view kDefaultSerialDevicePath = "/dev/ttyUSB0";
 inline constexpr int kDefaultSerialBaudRate = 115200;
-inline constexpr std::string_view kStartCommand = "S\n";
-inline constexpr std::string_view kResetCommand = "R\n";
 
-// One CSV line from the Arduino: cart position, cart velocity, rod angle, rod angular
-// velocity. Returns nullopt when the line is malformed.
-[[nodiscard]] inline std::optional<SystemStatus> parse_telemetry_line(std::string_view line) {
-    SystemStatus status{};
-    const std::array<double*, 4> fields{
-        &status.cart_position_meters,
-        &status.cart_velocity_meters_per_second,
-        &status.rod_angle_radians,
-        &status.rod_angular_velocity_radians_per_second,
-    };
-
-    std::size_t cursor = 0;
-    for (std::size_t field_index = 0; field_index < fields.size(); ++field_index) {
-        const bool is_last_field = field_index + 1 == fields.size();
-        const std::size_t comma_position = line.find(',', cursor);
-        if (!is_last_field && comma_position == std::string_view::npos) {
-            return std::nullopt;
-        }
-
-        const std::size_t token_end = is_last_field ? line.size() : comma_position;
-        const std::string_view token = line.substr(cursor, token_end - cursor);
-        const auto [parse_end, parse_error] =
-            std::from_chars(token.data(), token.data() + token.size(), *fields[field_index]);
-        if (parse_error != std::errc{} || parse_end != token.data() + token.size()) {
-            return std::nullopt;
-        }
-        cursor = token_end + 1;
-    }
-    return status;
-}
-
-// The integer value is the mode number the firmware expects on the wire.
-enum class ControllerMode : int { Rl = 0, Lqr = 1, Manual = 2 };
+// A sample older than this means the device is unknown (same rule as the mobile app).
+inline constexpr std::chrono::milliseconds kTelemetryStaleAfter{500};
 
 // Reads newline-terminated CSV telemetry from a USB serial port on its own thread.
 class SerialTelemetrySource {
@@ -91,27 +52,35 @@ class SerialTelemetrySource {
     [[nodiscard]] const std::string& device_path() const { return device_path_; }
     [[nodiscard]] int baud_rate() const { return baud_rate_; }
 
+    // The latest sample, or nullopt when the port is closed or the sample is stale.
     [[nodiscard]] std::optional<SystemStatus> latest_telemetry() const {
         if (!is_connected_.load()) {
             return std::nullopt; // a stale sample must not outlive the connection
         }
         const std::scoped_lock lock{telemetry_mutex_};
+        if (std::chrono::steady_clock::now() - latest_arrival_ > kTelemetryStaleAfter) {
+            return std::nullopt;
+        }
         return latest_telemetry_;
     }
 
     [[nodiscard]] bool is_connected() const { return is_connected_.load(); }
 
-    // Queues a command for the reader thread, which owns the port. A newer command
-    // replaces an older one that has not been written yet.
+    // Queues a command for the reader thread, which owns the port. Commands are written
+    // in order; the oldest is dropped if the queue is full.
     void send_command(std::string command) {
         const std::scoped_lock lock{command_mutex_};
-        pending_command_ = std::move(command);
+        if (pending_commands_.size() >= kMaximumPendingCommands) {
+            pending_commands_.pop_front();
+        }
+        pending_commands_.push_back(std::move(command));
     }
 
   private:
     static constexpr unsigned int kReadTimeoutMilliseconds = 100;
     static constexpr unsigned int kWriteTimeoutMilliseconds = 100;
     static constexpr std::size_t kMaximumPendingBytes = 512;
+    static constexpr std::size_t kMaximumPendingCommands = 16;
     static constexpr std::chrono::seconds kReconnectDelay{1};
     static constexpr std::chrono::milliseconds kReconnectSlice{50};
 
@@ -174,7 +143,7 @@ class SerialTelemetrySource {
         std::array<char, 256> chunk{};
 
         while (!stop_token.stop_requested()) {
-            if (!write_pending_command(serial_port)) {
+            if (!write_pending_commands(serial_port)) {
                 return; // the port is no longer writable
             }
             const int byte_count =
@@ -191,22 +160,28 @@ class SerialTelemetrySource {
     }
 
     // Writes from the reader thread so the port never has two owners.
-    // Returns false when the port can no longer take the command.
-    [[nodiscard]] bool write_pending_command(sp_port* serial_port) {
-        std::optional<std::string> command;
+    // Returns false when the port can no longer take a command.
+    [[nodiscard]] bool write_pending_commands(sp_port* serial_port) {
+        std::deque<std::string> commands;
         {
             const std::scoped_lock lock{command_mutex_};
-            command = std::exchange(pending_command_, std::nullopt);
+            commands.swap(pending_commands_);
         }
-        if (!command) {
-            return true;
+        for (const std::string& command : commands) {
+            if (!write_command(serial_port, command)) {
+                return false;
+            }
         }
+        return true;
+    }
+
+    [[nodiscard]] static bool write_command(sp_port* serial_port, std::string_view command) {
 
         std::size_t written_bytes = 0;
-        while (written_bytes < command->size()) {
+        while (written_bytes < command.size()) {
             const sp_return written =
-                sp_blocking_write(serial_port, command->data() + written_bytes,
-                                  command->size() - written_bytes, kWriteTimeoutMilliseconds);
+                sp_blocking_write(serial_port, command.data() + written_bytes,
+                                  command.size() - written_bytes, kWriteTimeoutMilliseconds);
             if (written <= 0) {
                 return false;
             }
@@ -224,7 +199,7 @@ class SerialTelemetrySource {
 
             std::string_view line{pending_bytes.data(), newline_position};
             if (!line.empty() && line.back() == '\r') {
-                line.remove_suffix(1); // Arduino sends "\r\n"
+                line.remove_suffix(1); // tolerate "\r\n" line endings
             }
             if (const auto status = parse_telemetry_line(line)) {
                 publish(*status);
@@ -238,19 +213,21 @@ class SerialTelemetrySource {
     }
 
     void publish(SystemStatus status) {
-        // The Arduino sends no timestamp, so stamp the arrival time here.
-        status.time_seconds =
-            std::chrono::duration<double>(std::chrono::steady_clock::now() - start_time_).count();
+        // The device sends no timestamp, so stamp the arrival time here.
+        const auto now = std::chrono::steady_clock::now();
+        status.time_seconds = std::chrono::duration<double>(now - start_time_).count();
         const std::scoped_lock lock{telemetry_mutex_};
         latest_telemetry_ = status;
+        latest_arrival_ = now;
     }
 
     std::string device_path_;
     int baud_rate_{kDefaultSerialBaudRate};
     mutable std::mutex telemetry_mutex_;
     std::mutex command_mutex_;
-    std::optional<std::string> pending_command_;
+    std::deque<std::string> pending_commands_;
     std::optional<SystemStatus> latest_telemetry_;
+    std::chrono::steady_clock::time_point latest_arrival_{};
     std::atomic<bool> is_connected_{false};
     std::chrono::steady_clock::time_point start_time_{std::chrono::steady_clock::now()};
     std::jthread reader_; // declared last: joins before the members above are destroyed
@@ -262,33 +239,38 @@ class StatusController {
         std::string serial_device_path = std::string{kDefaultSerialDevicePath},
         int baud_rate = kDefaultSerialBaudRate)
         : telemetry_source_{std::move(serial_device_path), baud_rate},
+          command_session_{[this](std::string_view line) { send_control_command(line); }},
           demo_start_time_{std::chrono::steady_clock::now()} {
         current_status_ = get_demo_sensor_readings();
     }
 
     void update_status() {
-        const std::optional<SystemStatus> telemetry =
-            is_demo_data_enabled_ ? std::nullopt : telemetry_source_.latest_telemetry();
-        is_using_demo_data_ = !telemetry.has_value();
-        if (!telemetry) {
-            current_status_ = get_demo_sensor_readings(); // no live sample: keep the scene moving
-            return;
+        live_telemetry_ = telemetry_source_.latest_telemetry();
+        command_session_.update(live_telemetry_, std::chrono::steady_clock::now());
+
+        // Demo data only when asked for or when no port is open. An open port without fresh
+        // telemetry freezes the last sample, so a dead link never looks like a moving rig.
+        is_using_demo_data_ =
+            is_demo_data_enabled_ || (!live_telemetry_ && !telemetry_source_.is_connected());
+        if (is_using_demo_data_) {
+            current_status_ = get_demo_sensor_readings();
+        } else if (live_telemetry_) {
+            current_status_ = *live_telemetry_;
         }
-        current_status_ = *telemetry;
-        send_pending_controller_mode();
     }
 
-    // Sent on the next live sample, so a selection made while disconnected is not lost.
-    void set_controller_mode(ControllerMode mode) {
-        controller_mode_ = mode;
-        is_controller_mode_pending_ = true;
+    // Commands are sent at once and confirmed from telemetry; see CommandSession.
+    void request_start() { command_session_.request_start(std::chrono::steady_clock::now()); }
+    void request_controller(ControllerMode mode) {
+        command_session_.request_controller(mode, std::chrono::steady_clock::now());
     }
+    void request_reset() { command_session_.request_reset(std::chrono::steady_clock::now()); }
 
-    // Sent immediately; ignored when no device is connected.
-    void send_start_command() { send_control_command(kStartCommand); }
-    void send_reset_command() { send_control_command(kResetCommand); }
-
-    [[nodiscard]] ControllerMode controller_mode() const { return controller_mode_; }
+    [[nodiscard]] const CommandSession& command_session() const { return command_session_; }
+    // The latest fresh sample from the device, or nullopt when there is none.
+    [[nodiscard]] const std::optional<SystemStatus>& live_telemetry() const {
+        return live_telemetry_;
+    }
 
     // Applies new settings by restarting the reader thread.
     void set_serial_connection(std::string device_path, int baud_rate) {
@@ -320,10 +302,10 @@ class StatusController {
     static constexpr double kTwoPiRadians = 2.0 * std::numbers::pi;
 
     SerialTelemetrySource telemetry_source_;
+    CommandSession command_session_;
+    std::optional<SystemStatus> live_telemetry_;
     bool is_demo_data_enabled_{false};
     bool is_using_demo_data_{true};
-    ControllerMode controller_mode_{ControllerMode::Rl};
-    bool is_controller_mode_pending_{true}; // send the initial selection on connect
     std::chrono::steady_clock::time_point demo_start_time_{};
     SystemStatus current_status_{};
 
@@ -332,16 +314,6 @@ class StatusController {
             return;
         }
         telemetry_source_.send_command(std::string{command});
-    }
-
-    // A live sample proves the sketch is running, not still in the bootloader.
-    void send_pending_controller_mode() {
-        if (!is_controller_mode_pending_) {
-            return;
-        }
-        const int mode_number = static_cast<int>(controller_mode_);
-        telemetry_source_.send_command("C," + std::to_string(mode_number) + "\n");
-        is_controller_mode_pending_ = false;
     }
 
     [[nodiscard]] SystemStatus get_demo_sensor_readings() const {
@@ -398,9 +370,13 @@ class SerialPortWindow {
             status_controller.set_serial_connection(selected_port_path_, selected_baud_rate_);
         }
         ImGui::SameLine();
-        if (status_controller.is_telemetry_connected()) {
+        if (status_controller.live_telemetry()) {
             ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.2f, 0.8f, 0.2f, 1.0f));
             ImGui::TextUnformatted("(live telemetry)");
+            ImGui::PopStyleColor();
+        } else if (status_controller.is_telemetry_connected()) {
+            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.9f, 0.7f, 0.2f, 1.0f));
+            ImGui::TextUnformatted("Port open, no valid telemetry");
             ImGui::PopStyleColor();
         } else {
             ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.8f, 0.2f, 0.2f, 1.0f));
@@ -414,8 +390,13 @@ class SerialPortWindow {
             status_controller.set_demo_data_enabled(is_demo_data_enabled);
         }
         ImGui::SameLine();
-        ImGui::TextUnformatted(status_controller.is_using_demo_data() ? "(demo data)"
-                                                                      : "(live telemetry)");
+        const char* source_text = "(live telemetry)";
+        if (status_controller.is_using_demo_data()) {
+            source_text = "(demo data)";
+        } else if (!status_controller.live_telemetry()) {
+            source_text = "(last sample, frozen)";
+        }
+        ImGui::TextUnformatted(source_text);
         ImGui::End();
     }
 
