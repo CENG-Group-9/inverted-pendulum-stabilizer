@@ -30,6 +30,7 @@ from typing import Protocol
 import numpy as np
 
 from lqr.lqr import LqrSwingUpController
+from lqr.simulation_config import SIMULATION_LQR_CONFIG
 from rl.wrappers import (
     ACTION_SMOOTHING_PREVIOUS_WEIGHT,
     BALANCE_FALL_ANGLE_RADIANS,
@@ -111,7 +112,7 @@ class LqrController:
     """Energy swing-up and LQR balance from ``lqr.lqr``."""
 
     def __init__(self) -> None:
-        self._controller = LqrSwingUpController()
+        self._controller = LqrSwingUpController(config=SIMULATION_LQR_CONFIG)
 
     @property
     def phase(self) -> str:

@@ -24,6 +24,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from lqr.lqr import LqrSwingUpController, physical_gain_table
+from lqr.simulation_config import SIMULATION_LQR_CONFIG
 from simulation import params
 from simulation.env import CartPoleEnv, wrap_angle_radians
 
@@ -290,7 +291,7 @@ def main() -> None:
     arguments = parser.parse_args()
 
     if arguments.print_gains:
-        for name, value in physical_gain_table().items():
+        for name, value in physical_gain_table(SIMULATION_LQR_CONFIG).items():
             print(f"{name} = {value:.6f}")
         return
 
@@ -299,7 +300,7 @@ def main() -> None:
         randomize_physics=arguments.randomize_physics,
         terminate_on_pole_angle_radians=terminate_angle,
     )
-    controller = LqrSwingUpController()
+    controller = LqrSwingUpController(config=SIMULATION_LQR_CONFIG)
     if arguments.render:
         run_viewer(
             environment,
