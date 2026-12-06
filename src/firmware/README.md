@@ -28,6 +28,8 @@ Pinler: `src/pin_config.h` · ayarlar: `src/control_config.h` · bağlantı şem
 | Motor Controller | `motor_controller.*`, `motor_command.*`, `motor_driver.*`, `duty_limiter.*` | Örnekteki `motor_enabled` / `target_duty_ratio` değerini rampayla BTS7960'a uygular. 15 ms (3 periyot) örnek gelmezse motoru kendisi kapatır. Uyguladığı duty'yi State Controller'a geri bildirir. |
 | Communication Controller | `communication_controller.*`, `wire_protocol.*`, `pc_serial_link.*`, `mobile_websocket_link.*` | Telemetriyi iki tarafa yayınlar, komutları çözüp State Controller'ın kuyruğuna koyar, ack'i komut gerçekten işlendikten sonra state stream'den üretir. |
 
+Kaynaklar bu parçalara göre klasörlenmiştir: `src/state/`, `src/motor/`, `src/communication/`. `main.cpp`, pin, ayar ve donanım sabitleri ile durum LED'i `src/` kökünde kalır.
+
 Donanımdan bağımsız mantık (`control_core`, `motor_command`, `wire_protocol` vb.) bilgisayarda test edilir: `pio test -e native`.
 
 ## Bağlantılar
