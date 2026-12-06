@@ -401,7 +401,7 @@ class SerialPortWindow {
     }
 
   private:
-    static constexpr std::array<int, 6> kBaudRates{9600, 19200, 38400, 57600, 115200, 230400};
+    static constexpr std::array<int, 7> kBaudRates{9600, 19200, 38400, 57600, 115200, 230400, 921600};
 
     void refresh_port_list() {
         available_port_paths_.clear();
