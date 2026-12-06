@@ -129,10 +129,8 @@ const double railCoulombSmoothingMetersPerSecond = 0.005;
 const double cartCoulombFrictionNewtons =
     railCoulombFrictionNewtons + gearboxCoulombFrictionNewtons;
 
-/// Extra damping while the driver is off (gearbox drag, assumed) and while the BTS7960 brakes by
-/// shorting the motor (back-EMF plus gearbox, assumed).
+/// Extra damping while the driver is off (gearbox drag, assumed).
 const double idleDampingNewtonSecondsPerMeter = 5;
-const double emergencyStopDampingNewtonSecondsPerMeter = 40;
 
 // --- Rail ends: limit switches with rubber bumpers (assumption: +-0.42 m on a 1.0 m rail, length not decided) ---
 
@@ -181,7 +179,7 @@ const double lqrVoltageWeight = 0.35;
 /// Speed of the ramped LQR target: 0.8 of the rail half travel per second (0.336 m/s).
 const double targetRampMetersPerSecond = 0.8 * railHalfTravelMeters;
 
-/// Largest change of the motor voltage per second on every path (stabilize, swing-up, jog, centring):
+/// Largest change of the motor voltage per second on every path (stabilize, swing-up, centring):
 /// the BTS7960 PWM ramp is assumed to take 25 ms for 12 V; the driver being disabled cuts it at once.
 const double voltageSlewVoltsPerSecond = 12 / 0.025;
 
@@ -225,20 +223,14 @@ const double swingMaxSpeedMetersPerSecond = 0.6;
 const double swingApproachAngleRadians = 0.45;
 const double swingApproachBrakingGainPerSecond = 5;
 
-/// A swing-up started from upright may only catch after the rod has been below this angle once.
+/// A swing-up started with the rod above this angle from upright may only catch after it has been below it once.
 const double swingCatchArmAngleDegrees = 90;
-
-/// Swing-up from upright first regulates the rod energy to this fraction of the energy gap (0 =
-/// upright, -1 = hanging; -0.5 is a swing of 90 degrees from hanging) until the rod has passed
-/// the bottom this many times, then pumps toward upright.
-const double swingLowEnergyRatio = -0.5;
-const int swingLowEnergyBottomCrossings = 4;
 
 /// While the catch is disarmed and the rod is within this angle of upright, the cart is kicked to let it fall.
 const double swingFallKickAngleRadians = 0.7;
 const double swingFallKickAccelerationMetersPerSecondSquared = 1.5;
 
-// --- Gentle cart positioning (idle jog and the centring phase of hold_upright) ---
+// --- Gentle cart positioning (the centring phase of Start) ---
 
 /// Limits chosen so a hanging rod swings only about 10 degrees while the cart moves (about 0.3 m/s, 0.6 m/s^2).
 const double gentleMaxSpeedMetersPerSecond = 0.3;
@@ -256,14 +248,3 @@ const double centringSettledAngularVelocityRadiansPerSecond = 0.5;
 
 /// Swing-up starts anyway after the cart has sat centred this long.
 const double centringSettleTimeoutSeconds = 5;
-
-// --- Direct drive in idle (the `drive` command) ---
-
-/// Cart speed below which a drive that has been told to stop switches to holding its position.
-const double driveHoldEngageSpeedMetersPerSecond = 0.02;
-
-/// Speed at which the Coulomb friction feed forward of the drive reaches its full value.
-const double driveFrictionBlendSpeedMetersPerSecond = 0.02;
-
-/// Largest acceleration the drive's speed controller asks for: the 0.6 m/s^2 ramp plus a little feedback.
-const double driveControllerAccelerationLimitMetersPerSecondSquared = 0.9;

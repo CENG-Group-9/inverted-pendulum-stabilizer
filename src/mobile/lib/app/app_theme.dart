@@ -381,7 +381,7 @@ ThemeData darkTheme() {
 
 /// Light or dark, remembered between launches. Defaults to dark, like the site.
 class ThemeController extends ChangeNotifier {
-  ThemeController({ThemeMode initial = ThemeMode.dark, this.persist = true})
+  ThemeController({ThemeMode initial = ThemeMode.light, this.persist = true})
     : _mode = initial;
 
   static const _key = 'theme-mode';
@@ -541,4 +541,19 @@ class GradientTitle extends StatelessWidget {
       child: label,
     );
   }
+}
+
+/// System bar style of the app itself for [theme]: dark icons on the light background in the
+/// light theme, light icons on the dark background in the dark theme.
+SystemUiOverlayStyle appSystemBarsFor(ThemeData theme) {
+  final light = theme.brightness == Brightness.light;
+  return SystemUiOverlayStyle(
+    statusBarColor: const Color(0x00000000),
+    statusBarIconBrightness: light ? Brightness.dark : Brightness.light,
+    statusBarBrightness: light ? Brightness.light : Brightness.dark,
+    systemNavigationBarColor: theme.scaffoldBackgroundColor,
+    systemNavigationBarIconBrightness: light
+        ? Brightness.dark
+        : Brightness.light,
+  );
 }

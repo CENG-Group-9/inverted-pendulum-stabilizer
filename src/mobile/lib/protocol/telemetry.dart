@@ -1,45 +1,53 @@
 import 'dart:math' as math;
 
+/// Device state, the `state` field of a telemetry line.
 enum PendulumMode {
-  idle('idle'),
-  swingUp('swing_up'),
-  stabilize('stabilize'),
-  emergencyStop('emergency_stop'),
-  fault('fault');
+  idle(0),
+  swingUp(1),
+  stabilize(2),
+  fault(3);
 
-  const PendulumMode(this.wireName);
+  const PendulumMode(this.code);
 
-  final String wireName;
+  final int code;
 
-  static PendulumMode? fromWireName(String? wireName) {
+  static PendulumMode? fromCode(int? code) {
     for (final mode in values) {
-      if (mode.wireName == wireName) return mode;
+      if (mode.code == code) return mode;
     }
     return null;
   }
 }
 
+/// Active controller, the `method` field of a telemetry line and the value of `C`.
 enum ControllerKind {
-  lqr('lqr'),
-  rl('rl');
+  rl(0, 'RL'),
+  lqr(1, 'LQR');
 
-  const ControllerKind(this.wireName);
+  const ControllerKind(this.code, this.label);
 
-  final String wireName;
+  final int code;
+  final String label;
+
+  static ControllerKind? fromCode(int? code) {
+    for (final controller in values) {
+      if (controller.code == code) return controller;
+    }
+    return null;
+  }
 }
 
-/// One sample in SI units: the four values every source has, plus extras only some fill.
+/// One sample in SI units.
 class Telemetry {
   const Telemetry({
     required this.cartPositionMeters,
     required this.cartVelocityMetersPerSecond,
     required this.rodAngleRadians,
     required this.rodAngularVelocityRadiansPerSecond,
+    required this.targetCartPositionMeters,
+    required this.controller,
+    required this.mode,
     this.timeMilliseconds,
-    this.targetCartPositionMeters,
-    this.mode,
-    this.controller,
-    this.fault,
   });
 
   /// Along the rail, +x is right.
@@ -49,26 +57,12 @@ class Telemetry {
   /// 0 is upright, wrapped to (-pi, pi]; positive tips the rod toward +x.
   final double rodAngleRadians;
   final double rodAngularVelocityRadiansPerSecond;
+  final double targetCartPositionMeters;
+  final ControllerKind controller;
+  final PendulumMode mode;
 
-  /// Only the built-in simulator (or a future firmware) fills the fields below; null means unknown.
+  /// Only the built-in simulator fills it; null means unknown.
   final int? timeMilliseconds;
-  final double? targetCartPositionMeters;
-  final PendulumMode? mode;
-  final ControllerKind? controller;
-  final String? fault;
-
-  /// Same sample with the mode and fault a tagged line reported.
-  Telemetry withModeAndFault({PendulumMode? mode, String? fault}) => Telemetry(
-    cartPositionMeters: cartPositionMeters,
-    cartVelocityMetersPerSecond: cartVelocityMetersPerSecond,
-    rodAngleRadians: rodAngleRadians,
-    rodAngularVelocityRadiansPerSecond: rodAngularVelocityRadiansPerSecond,
-    timeMilliseconds: timeMilliseconds,
-    targetCartPositionMeters: targetCartPositionMeters,
-    mode: mode,
-    controller: controller,
-    fault: fault,
-  );
 }
 
 /// Wraps an angle to (-pi, pi].

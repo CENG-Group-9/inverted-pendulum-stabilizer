@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pendulum_mobile_app/app/app_theme.dart';
+import 'package:pendulum_mobile_app/app/command_feedback.dart';
 import 'package:pendulum_mobile_app/app/pendulum_session.dart';
 import 'package:pendulum_mobile_app/link/pendulum_link.dart';
 import 'package:pendulum_mobile_app/protocol/protocol.dart';
@@ -23,9 +24,6 @@ class _Link implements PendulumLink {
 
   @override
   Stream<Telemetry> get telemetry => _telemetry.stream;
-
-  @override
-  Stream<Ack> get acks => const Stream.empty();
 
   @override
   Stream<LinkConnectionState> get connectionStates => const Stream.empty();
@@ -129,6 +127,9 @@ void main() {
       tester,
     ) async {
       final session = await _open(tester, connected: true);
+      // The move buttons work only while balancing.
+      _lastLink.emit(PendulumMode.stabilize);
+      await tester.pump(const Duration(milliseconds: 100));
       final left = _surface(tester, 'Left');
       expect(left.gradient, isNull);
       expect(_sameRgb(left.color!, SiteDark.blue), isTrue);
@@ -143,24 +144,26 @@ void main() {
       await _close(tester, session);
     });
 
-    testWidgets('only Hold upright carries the gradient', (tester) async {
+    testWidgets('Start carries the gradient, an inactive RL does not', (
+      tester,
+    ) async {
       final session = await _open(tester, connected: true);
-      final hold = _surface(tester, 'Hold upright');
+      final hold = _surface(tester, 'Start');
       final gradient = hold.gradient! as LinearGradient;
       expect(gradient.colors, hasLength(3));
       expect(_sameRgb(gradient.colors[0], SiteDark.red), isTrue);
       expect(_sameRgb(gradient.colors[1], SiteDark.purple), isTrue);
       expect(_sameRgb(gradient.colors[2], SiteDark.blue), isTrue);
       expect(hold.boxShadow, isNotEmpty);
+      expect(_surface(tester, 'RL').gradient, isNull);
       expect(find.widgetWithText(ControlButton, 'Swing-up'), findsNothing);
+      expect(find.widgetWithText(ControlButton, 'Hold upright'), findsNothing);
       await _close(tester, session);
     });
 
-    testWidgets('EMERGENCY STOP is solid red with a strong glow', (
-      tester,
-    ) async {
+    testWidgets('RESET is solid red with a strong glow', (tester) async {
       final session = await _open(tester, connected: true);
-      final stop = _surface(tester, 'EMERGENCY STOP');
+      final stop = _surface(tester, resetLabel);
       expect(_sameRgb(stop.color!, SiteDark.red), isTrue);
       expect(stop.boxShadow, isNotEmpty);
       await _close(tester, session);
@@ -170,7 +173,7 @@ void main() {
       tester,
     ) async {
       final session = await _open(tester, connected: false);
-      for (final label in ['Left', 'Center', 'Hold upright']) {
+      for (final label in ['Left', 'Center', 'Start', 'RL']) {
         final decoration = _surface(tester, label);
         expect(decoration.boxShadow ?? const [], isEmpty, reason: label);
         expect(decoration.gradient, isNull, reason: label);
@@ -290,38 +293,38 @@ void main() {
           connected: true,
           themeMode: ThemeMode.light,
         );
-        for (final label in ['Left', 'Center', 'Right']) {
-          final surface = _surface(tester, label);
-          expect(surface.color, scheme.secondaryContainer, reason: label);
-          expect(surface.border, isNull, reason: label);
-        }
-        expect(_surface(tester, 'Hold upright').color, scheme.primaryContainer);
-        final stop = _surface(tester, 'Stop');
-        expect(stop.color, scheme.surface);
-        expect((stop.border! as Border).top.color, scheme.outline);
-        expect(_surface(tester, 'EMERGENCY STOP').color, Colors.red.shade700);
+        expect(_surface(tester, 'Start').color, scheme.primaryContainer);
+        expect(_surface(tester, 'RL').color, scheme.primaryContainer);
+        expect(_surface(tester, resetLabel).color, Colors.red.shade700);
         // No tilt sensor in the test, so the gyro button is blocked: the original grey.
         expect(
           _surface(tester, 'Activate gyro').color,
           scheme.onSurface.withValues(alpha: 0.08),
         );
+        // While balancing the move buttons are tonal.
+        _lastLink.emit(PendulumMode.stabilize);
+        await tester.pump(const Duration(milliseconds: 100));
+        for (final label in ['Left', 'Center', 'Right']) {
+          final surface = _surface(tester, label);
+          expect(surface.color, scheme.secondaryContainer, reason: label);
+          expect(surface.border, isNull, reason: label);
+        }
         for (final label in [
           'Left',
           'Center',
           'Right',
-          'Hold upright',
-          'Stop',
-          'EMERGENCY STOP',
+          'Start',
+          'RL',
+          resetLabel,
         ]) {
           final surface = _surface(tester, label);
           expect(surface.gradient, isNull, reason: label);
           expect(surface.boxShadow ?? const [], isEmpty, reason: label);
         }
-
-        // The active mode: primary fill with an onSurface ring.
-        _lastLink.emit(PendulumMode.swingUp);
-        await tester.pump(const Duration(milliseconds: 200));
-        final active = _surface(tester, 'Hold upright');
+        // The active controller (idle, so not blocked): primary fill with an onSurface ring.
+        _lastLink.emit(PendulumMode.idle);
+        await tester.pump(const Duration(milliseconds: 100));
+        final active = _surface(tester, 'LQR');
         expect(active.color, scheme.primary);
         expect((active.border! as Border).top.color, scheme.onSurface);
         expect((active.border! as Border).top.width, 3);
@@ -419,15 +422,15 @@ void main() {
                     cartVelocityMetersPerSecond: 0,
                     rodAngleRadians: math.pi,
                     rodAngularVelocityRadiansPerSecond: 0,
+                    targetCartPositionMeters: 0,
+                    controller: ControllerKind.lqr,
                     mode: PendulumMode.fault,
-                    fault: 'rod_fell',
                   ),
                 ),
               ),
             ),
           );
           expect(find.textContaining('Fault:'), findsNothing);
-          expect(find.textContaining('rod_fell'), findsNothing);
           // The mode still says so.
           expect(find.text('Mode: Fault'), findsOneWidget);
         }
@@ -473,20 +476,27 @@ void main() {
         final session = await _open(tester, connected: true, size: size);
         for (final row in const [
           ['Left', 'Center', 'Right'],
-          ['Hold upright', 'Stop'],
+          ['Start', 'RL', 'LQR'],
         ]) {
+          ControlButton button(String label) => tester.widget<ControlButton>(
+            find.byWidgetPredicate(
+              (widget) => widget is ControlButton && widget.label == label,
+            ),
+          );
+          // An active button swaps its icon for a check mark, so only the others are compared.
           final withIcon = [
             for (final label in row)
-              find
-                  .descendant(
-                    of: find.byWidgetPredicate(
-                      (widget) =>
-                          widget is ControlButton && widget.label == label,
-                    ),
-                    matching: find.byType(Icon),
-                  )
-                  .evaluate()
-                  .isNotEmpty,
+              if (!button(label).isActive)
+                find
+                    .descendant(
+                      of: find.byWidgetPredicate(
+                        (widget) =>
+                            widget is ControlButton && widget.label == label,
+                      ),
+                      matching: find.byType(Icon),
+                    )
+                    .evaluate()
+                    .isNotEmpty,
           ];
           expect(withIcon.toSet(), hasLength(1), reason: '$row $withIcon');
         }
@@ -495,10 +505,9 @@ void main() {
           expect(
             find.descendant(
               of: find.byWidgetPredicate(
-                (widget) =>
-                    widget is ControlButton && widget.label == 'Hold upright',
+                (widget) => widget is ControlButton && widget.label == 'Start',
               ),
-              matching: find.byIcon(Icons.vertical_align_center),
+              matching: find.byIcon(Icons.play_arrow),
             ),
             findsOneWidget,
           );
@@ -564,7 +573,7 @@ void main() {
       await _close(tester, session);
     });
 
-    testWidgets('the app bar shows the gradient title with the subtitle', (
+    testWidgets('the app bar shows the title without a subtitle', (
       tester,
     ) async {
       final session = await _open(
@@ -572,7 +581,7 @@ void main() {
         connected: true,
         size: const Size(412, 915),
       );
-      expect(find.text('Balerion'), findsOneWidget);
+      expect(find.text('Balerion'), findsNothing);
       expect(find.text('Inverted Pendulum'), findsOneWidget);
       expect(tester.takeException(), isNull);
       await _close(tester, session);

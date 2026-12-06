@@ -19,10 +19,6 @@ const double tiltDeadZoneDegrees = 4;
 const double tiltFullScaleDegrees = 25;
 const double tiltSmoothingTimeConstantSeconds = 0.15;
 
-/// Speeds the user can pick for the direct drive in idle.
-const List<double> driveSpeedChoicesMetersPerSecond = [0.1, 0.2, 0.3];
-const double driveDefaultSpeedMetersPerSecond = 0.2;
-
 /// How the phone is held: upright, or sideways with the top of the phone to the left or right.
 enum PhoneOrientation { portrait, landscapeLeft, landscapeRight }
 
@@ -122,21 +118,6 @@ PhoneOrientation? landscapeSideFromAccelerationX(double accelerationX) {
   return null;
 }
 
-/// Maps roll to a drive speed in idle: dead zone around level, linear up to full scale at
-/// [fullScaleSpeedMetersPerSecond]; the sign follows the roll, like the target mapping.
-double driveVelocityFromRollDegrees(
-  double rollDegrees,
-  double fullScaleSpeedMetersPerSecond,
-) {
-  final magnitude = rollDegrees.abs();
-  if (magnitude <= tiltDeadZoneDegrees) return 0;
-  final fraction =
-      ((magnitude - tiltDeadZoneDegrees) /
-              (tiltFullScaleDegrees - tiltDeadZoneDegrees))
-          .clamp(0.0, 1.0);
-  return fraction * fullScaleSpeedMetersPerSecond * rollDegrees.sign;
-}
-
 /// Maps roll to a target: dead zone around level, linear up to full scale, clamped to +-[targetLimitMeters].
 double targetMetersFromRollDegrees(double rollDegrees) {
   final magnitude = rollDegrees.abs();
@@ -194,14 +175,6 @@ class TiltController {
 
   /// Drops the filter history and takes [rollDegrees] as the smoothed value.
   void resetFilter(double rollDegrees) => _smoothedRollDegrees = rollDegrees;
-
-  /// Drive speed for the current roll in idle, or null before the first sample.
-  double? driveVelocityMetersPerSecond(double fullScaleSpeedMetersPerSecond) {
-    final roll = levelRollDegrees;
-    return roll == null
-        ? null
-        : driveVelocityFromRollDegrees(roll, fullScaleSpeedMetersPerSecond);
-  }
 
   /// Forgets the samples and the "set level" zero, for example after the phone is rotated.
   void reset() {

@@ -5,7 +5,6 @@ enum LinkConnectionState { disconnected, connecting, connected }
 /// Connection to the pendulum, real (ESP32) or simulated.
 abstract class PendulumLink {
   Stream<Telemetry> get telemetry;
-  Stream<Ack> get acks;
   Stream<LinkConnectionState> get connectionStates;
   LinkConnectionState get connectionState;
 

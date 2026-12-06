@@ -21,5 +21,7 @@ const String esp32WebSocketUrl = String.fromEnvironment(
   'ESP32_URL',
   defaultValue: defaultEsp32WebSocketUrl,
 );
-const Duration heartbeatInterval = Duration(milliseconds: 200);
+
+/// While the gyro or a Left / Right button is active, `T` goes out this often even when the
+/// target does not change: the stream tells the device the phone is still there.
 const Duration setTargetInterval = Duration(milliseconds: 50);

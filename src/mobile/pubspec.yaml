@@ -38,7 +38,6 @@ dependencies:
   web_socket_channel: ^3.0.3
   sensors_plus: ^7.1.1
   shared_preferences: ^2.5.6
-  audioplayers: ^6.8.1
 
 dev_dependencies:
   flutter_test:
@@ -61,10 +60,6 @@ flutter:
   # included with your application, so that you can use the icons in
   # the material Icons class.
   uses-material-design: true
-
-  # Launch intro sound effects (the site's mp3 files).
-  assets:
-    - assets/audio/
 
   # The site's faces: Chakra Petch for titles and labels, Barlow for body text (OFL, licences beside the files).
   fonts:

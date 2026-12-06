@@ -37,7 +37,6 @@ class SimulatedLink implements PendulumLink {
   final Duration Function() _elapsedClock;
   final StreamController<Telemetry> _telemetryController =
       StreamController.broadcast();
-  final StreamController<Ack> _ackController = StreamController.broadcast();
   final StreamController<LinkConnectionState> _stateController =
       StreamController.broadcast();
   Timer? _timer;
@@ -46,9 +45,6 @@ class SimulatedLink implements PendulumLink {
 
   @override
   Stream<Telemetry> get telemetry => _telemetryController.stream;
-
-  @override
-  Stream<Ack> get acks => _ackController.stream;
 
   @override
   Stream<LinkConnectionState> get connectionStates => _stateController.stream;
@@ -79,14 +75,13 @@ class SimulatedLink implements PendulumLink {
   @override
   void send(Command command) {
     if (_state != LinkConnectionState.connected) return;
-    _ackController.add(_simulator.handleCommand(command));
+    _simulator.handleCommand(command);
   }
 
   @override
   Future<void> dispose() async {
     await disconnect();
     await _telemetryController.close();
-    await _ackController.close();
     await _stateController.close();
   }
 

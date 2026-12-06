@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:pendulum_mobile_app/app/command_feedback.dart';
 import 'package:pendulum_mobile_app/app/pendulum_session.dart';
 import 'package:pendulum_mobile_app/link/pendulum_link.dart';
 import 'package:pendulum_mobile_app/protocol/protocol.dart';
@@ -21,9 +22,6 @@ class _ScriptedLink implements PendulumLink {
   Stream<Telemetry> get telemetry => telemetryController.stream;
 
   @override
-  Stream<Ack> get acks => const Stream.empty();
-
-  @override
   Stream<LinkConnectionState> get connectionStates => stateController.stream;
 
   @override
@@ -35,25 +33,45 @@ class _ScriptedLink implements PendulumLink {
   @override
   Future<void> disconnect() async {}
 
+  final List<Command> sent = [];
+
   @override
-  void send(Command command) {}
+  void send(Command command) => sent.add(command);
 
   @override
   Future<void> dispose() async {
     unawaited(telemetryController.close());
     unawaited(stateController.close());
   }
+
+  void emit(PendulumMode mode) => telemetryController.add(_make(mode: mode));
 }
+
+Telemetry _make({
+  double position = 0,
+  double target = 0,
+  PendulumMode mode = PendulumMode.idle,
+  double speed = 0,
+}) => Telemetry(
+  cartPositionMeters: position,
+  cartVelocityMetersPerSecond: speed,
+  rodAngleRadians: position,
+  rodAngularVelocityRadiansPerSecond: speed,
+  targetCartPositionMeters: target,
+  controller: ControllerKind.lqr,
+  mode: mode,
+);
+
+Finder _resetButton() => find.byType(ResetButton);
 
 void main() {
   testWidgets(
-    'shows controls in English and reacts to the emergency stop in simulation',
+    'shows controls in English and runs Start and Reset in simulation',
     (tester) async {
       await tester.binding.setSurfaceSize(const Size(375, 812));
       addTearDown(() => tester.binding.setSurfaceSize(null));
       await tester.pumpWidget(
         PendulumApp(
-          showIntro: false,
           sessionFactory: () => PendulumSession(useAccelerometer: false),
         ),
       );
@@ -64,24 +82,31 @@ void main() {
         'ESP32',
         'Left',
         'Right',
-        'Hold upright',
         'Center',
+        'Start',
+        'RL',
+        'LQR',
         'Position control',
         'Activate gyro',
-        'Stop',
-        'EMERGENCY STOP',
+        resetLabel,
       ]) {
         expect(find.text(label), findsWidgets, reason: label);
       }
       // The simulation is always connected: no connection label.
       expect(find.text('Connected'), findsNothing);
       expect(find.text('Mode: Idle'), findsOneWidget);
-      expect(find.text('Swing-up'), findsNothing);
-      expect(find.text('Set level'), findsNothing);
+      for (final label in ['Swing-up', 'Hold upright', 'Stop', 'Set level']) {
+        expect(find.text(label), findsNothing, reason: label);
+      }
 
-      await tester.tap(find.text('EMERGENCY STOP'));
+      await tester.tap(find.text('Start'));
       await tester.pump(const Duration(milliseconds: 100));
-      expect(find.text('Mode: Emergency stop'), findsOneWidget);
+      expect(find.text('Mode: Swing-up'), findsOneWidget);
+
+      await tester.tap(find.text(resetLabel));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('Mode: Idle'), findsOneWidget);
+      expect(find.byKey(const ValueKey('reset-banner')), findsNothing);
 
       // Dispose the app so the periodic timers are cancelled.
       await tester.pumpWidget(const SizedBox());
@@ -89,11 +114,15 @@ void main() {
   );
 
   testWidgets(
-    'fits 360x640 at text scale 1.3 with the banner and keeps EMERGENCY STOP visible',
+    'fits 360x640 at text scale 1.3 with the banner and keeps RESET visible',
     (tester) async {
       await tester.binding.setSurfaceSize(const Size(360, 640));
       addTearDown(() => tester.binding.setSurfaceSize(null));
-      final session = PendulumSession(useAccelerometer: false);
+      final link = _ScriptedLink();
+      final session = PendulumSession(
+        useAccelerometer: false,
+        linkFactory: (_) => link,
+      );
       await tester.pumpWidget(
         MaterialApp(
           builder: (context, child) => MediaQuery(
@@ -105,19 +134,18 @@ void main() {
         ),
       );
       await session.start();
+      link.emit(PendulumMode.stabilize);
       await tester.pump(const Duration(milliseconds: 200));
-      session.emergencyStop();
-      await tester.pump(const Duration(milliseconds: 200));
+      session.reset();
+      await tester.pump(const Duration(milliseconds: 100));
 
       expect(tester.takeException(), isNull);
-      final banner = find.byKey(const ValueKey('emergency-banner'));
+      final banner = find.byKey(const ValueKey('reset-banner'));
       expect(banner, findsOneWidget);
-      final emergencyStop = tester.getRect(find.byType(EmergencyStopButton));
-      expect(emergencyStop.bottom, lessThanOrEqualTo(640));
-      expect(
-        tester.getRect(banner).bottom,
-        lessThanOrEqualTo(emergencyStop.top),
-      );
+      expect(find.text('Sending reset...'), findsOneWidget);
+      final reset = tester.getRect(_resetButton());
+      expect(reset.bottom, lessThanOrEqualTo(640));
+      expect(tester.getRect(banner).bottom, lessThanOrEqualTo(reset.top));
       expect(
         tester
             .getRect(find.byKey(const ValueKey('twin-frame')))
@@ -135,42 +163,79 @@ void main() {
     },
   );
 
-  testWidgets('the emergency banner lies over the twin and never moves Stop', (
+  testWidgets('the reset banner lies over the twin and never moves RESET', (
     tester,
   ) async {
     await tester.binding.setSurfaceSize(const Size(375, 812));
     addTearDown(() => tester.binding.setSurfaceSize(null));
-    final session = PendulumSession(useAccelerometer: false);
+    final link = _ScriptedLink();
+    final session = PendulumSession(
+      useAccelerometer: false,
+      linkFactory: (_) => link,
+    );
     await tester.pumpWidget(MaterialApp(home: HomePage(session: session)));
     await session.start();
+    link.emit(PendulumMode.stabilize);
     await tester.pump(const Duration(milliseconds: 200));
 
-    final stop = find.widgetWithText(ControlButton, 'Stop');
-    final stopBefore = tester.getRect(stop);
+    final resetBefore = tester.getRect(_resetButton());
     final twinBefore = tester.getRect(find.byType(TwinView));
 
-    session.emergencyStop();
-    // The simulation confirms it: the green banner shows.
-    await tester.pump(const Duration(milliseconds: 300));
-    expect(tester.takeException(), isNull);
-    expect(session.emergencyStopState, EmergencyStopState.acknowledged);
-    final banner = find.byKey(const ValueKey('emergency-banner'));
+    session.reset();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(session.resetState, ResetState.pending);
+    final banner = find.byKey(const ValueKey('reset-banner'));
     expect(banner, findsOneWidget);
 
-    // Nothing on the page moves; Stop stays fully on screen.
-    expect(tester.getRect(stop), stopBefore);
+    // Nothing on the page moves; RESET stays fully on screen.
+    expect(tester.getRect(_resetButton()), resetBefore);
     expect(tester.getRect(find.byType(TwinView)), twinBefore);
-    expect(stopBefore.bottom, lessThanOrEqualTo(812));
+    expect(resetBefore.bottom, lessThanOrEqualTo(812));
     final frame = tester.getRect(find.byKey(const ValueKey('twin-frame')));
     final bannerRect = tester.getRect(banner);
     expect(frame.contains(bannerRect.topLeft), isTrue);
     expect(frame.contains(bannerRect.bottomRight - const Offset(1, 1)), isTrue);
 
-    // Stop clears it, and the page is unchanged again.
-    await tester.tap(stop);
-    await tester.pump(const Duration(milliseconds: 200));
+    // Idle telemetry confirms the reset and the banner goes away.
+    link.emit(PendulumMode.idle);
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(session.resetState, ResetState.none);
     expect(banner, findsNothing);
-    expect(tester.getRect(stop), stopBefore);
+    expect(tester.getRect(_resetButton()), resetBefore);
+
+    await tester.pumpWidget(const SizedBox());
+    session.dispose();
+  });
+
+  testWidgets('an unconfirmed reset turns the banner into a warning', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(375, 812));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final link = _ScriptedLink();
+    final session = PendulumSession(
+      useAccelerometer: false,
+      linkFactory: (_) => link,
+    );
+    await tester.pumpWidget(MaterialApp(home: HomePage(session: session)));
+    await session.start();
+    link.emit(PendulumMode.stabilize);
+    await tester.pump(const Duration(milliseconds: 100));
+
+    session.reset();
+    for (var step = 0; step < 30; step++) {
+      link.emit(PendulumMode.stabilize);
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    expect(session.resetState, ResetState.failed);
+    expect(
+      link.sent.where((command) => command.kind == CommandKind.reset).length,
+      PendulumSession.resetMaxAttempts,
+    );
+    expect(
+      find.text('No confirmation for the reset! Stop the device physically.'),
+      findsOneWidget,
+    );
 
     await tester.pumpWidget(const SizedBox());
     session.dispose();
@@ -227,14 +292,7 @@ void main() {
       await tester.pumpWidget(MaterialApp(home: HomePage(session: session)));
       await session.start();
       await tester.pump(const Duration(milliseconds: 200));
-      link.telemetryController.add(
-        const Telemetry(
-          cartPositionMeters: 0,
-          cartVelocityMetersPerSecond: 0,
-          rodAngleRadians: 3,
-          rodAngularVelocityRadiansPerSecond: 0,
-        ),
-      );
+      link.telemetryController.add(_make(position: 3));
       await tester.pump(const Duration(milliseconds: 20));
       expect(tester.takeException(), isNull);
 
@@ -242,32 +300,13 @@ void main() {
       final reference = twin();
       expect(reference.height, greaterThanOrEqualTo(minTwinHeight));
 
-      Telemetry make({
-        double position = 0,
-        double? target,
-        PendulumMode? mode,
-        String? fault,
-        double speed = 0,
-      }) => Telemetry(
-        cartPositionMeters: position,
-        cartVelocityMetersPerSecond: speed,
-        rodAngleRadians: position,
-        rodAngularVelocityRadiansPerSecond: speed,
-        targetCartPositionMeters: target,
-        mode: mode,
-        fault: fault,
-      );
-
       final variants = <Telemetry>[
-        make(position: -12345.678, speed: -99999.999),
-        make(position: 0.007, speed: 0.0004),
-        make(position: -0.036, target: 0),
-        make(position: 0.5, target: -0.123456, mode: PendulumMode.stabilize),
-        make(
-          mode: PendulumMode.fault,
-          fault: 'a_very_long_fault_name_that_would_wrap_somewhere',
-        ),
-        make(position: 0.1, mode: PendulumMode.idle),
+        _make(position: -12345.678, speed: -99999.999),
+        _make(position: 0.007, speed: 0.0004),
+        _make(position: -0.036, mode: PendulumMode.swingUp),
+        _make(position: 0.5, target: -0.123456, mode: PendulumMode.stabilize),
+        _make(mode: PendulumMode.fault),
+        _make(position: 0.1, mode: PendulumMode.idle),
       ];
       for (final telemetry in variants) {
         link.telemetryController.add(telemetry);
@@ -296,7 +335,7 @@ void main() {
     ]) {
       testWidgets(
         'at ${size.width.toInt()}x${size.height.toInt()} (text scale $textScale) '
-        'fits, shows EMERGENCY STOP and keeps the twin size constant',
+        'fits, shows RESET and keeps the twin size constant',
         (tester) async {
           await tester.binding.setSurfaceSize(size);
           addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -325,43 +364,22 @@ void main() {
           expect(twinRect.width / size.width, inInclusiveRange(0.5, 0.6));
           expect(twinRect.height, greaterThan(size.height - 24));
 
-          // EMERGENCY STOP is on screen without scrolling, in the right pane.
-          final emergencyStop = tester.getRect(
-            find.byType(EmergencyStopButton),
-          );
-          expect(emergencyStop.left, greaterThan(twinRect.right));
-          expect(emergencyStop.top, greaterThanOrEqualTo(0));
-          expect(emergencyStop.bottom, lessThanOrEqualTo(size.height));
-          expect(emergencyStop.right, lessThanOrEqualTo(size.width));
+          // RESET is on screen without scrolling, in the right pane.
+          final reset = tester.getRect(_resetButton());
+          expect(reset.left, greaterThan(twinRect.right));
+          expect(reset.top, greaterThanOrEqualTo(0));
+          expect(reset.bottom, lessThanOrEqualTo(size.height));
+          expect(reset.right, lessThanOrEqualTo(size.width));
           expect(find.text('Left'), findsOneWidget);
           expect(find.byKey(const ValueKey('tilt-card')), findsOneWidget);
 
-          Telemetry make({
-            double position = 0,
-            double? target,
-            PendulumMode? mode,
-            String? fault,
-            double speed = 0,
-          }) => Telemetry(
-            cartPositionMeters: position,
-            cartVelocityMetersPerSecond: speed,
-            rodAngleRadians: position,
-            rodAngularVelocityRadiansPerSecond: speed,
-            targetCartPositionMeters: target,
-            mode: mode,
-            fault: fault,
-          );
-
           final reference = twinRect.size;
           final variants = <Telemetry>[
-            make(position: -12345.678, speed: -99999.999),
-            make(position: 0.007, speed: 0.0004, mode: PendulumMode.idle),
-            make(position: 0.5, target: -0.1, mode: PendulumMode.stabilize),
-            make(position: 0.1, mode: PendulumMode.idle),
-            make(
-              mode: PendulumMode.fault,
-              fault: 'a_very_long_fault_name_that_would_wrap_somewhere',
-            ),
+            _make(position: -12345.678, speed: -99999.999),
+            _make(position: 0.007, speed: 0.0004, mode: PendulumMode.idle),
+            _make(position: 0.5, target: -0.1, mode: PendulumMode.stabilize),
+            _make(position: 0.1, mode: PendulumMode.idle),
+            _make(mode: PendulumMode.fault),
           ];
           for (final telemetry in variants) {
             link.telemetryController.add(telemetry);
@@ -378,15 +396,12 @@ void main() {
             expect(tester.getSize(find.byType(TwinView)), reference);
           }
 
-          // The banner appears in the right pane and EMERGENCY STOP stays on screen.
-          session.emergencyStop();
+          // The banner appears and RESET stays on screen.
+          session.reset();
           await tester.pump(const Duration(milliseconds: 20));
           expect(tester.takeException(), isNull);
-          expect(
-            find.byKey(const ValueKey('emergency-banner')),
-            findsOneWidget,
-          );
-          final withBanner = tester.getRect(find.byType(EmergencyStopButton));
+          expect(find.byKey(const ValueKey('reset-banner')), findsOneWidget);
+          final withBanner = tester.getRect(_resetButton());
           expect(withBanner.bottom, lessThanOrEqualTo(size.height));
           expect(withBanner.top, greaterThanOrEqualTo(0));
           expect(tester.getSize(find.byType(TwinView)), reference);
@@ -418,9 +433,10 @@ void main() {
             'Left': find.widgetWithText(ControlButton, 'Left'),
             'Center': find.widgetWithText(ControlButton, 'Center'),
             'Right': find.widgetWithText(ControlButton, 'Right'),
-            'Hold upright': find.widgetWithText(ControlButton, 'Hold upright'),
-            'Stop': find.widgetWithText(ControlButton, 'Stop'),
-            'EMERGENCY STOP': find.byType(EmergencyStopButton),
+            'Start': find.widgetWithText(ControlButton, 'Start'),
+            'RL': find.widgetWithText(ControlButton, 'RL'),
+            'LQR': find.widgetWithText(ControlButton, 'LQR'),
+            'RESET': _resetButton(),
           };
           for (final entry in controls.entries) {
             expect(entry.value, findsOneWidget, reason: entry.key);
@@ -444,12 +460,12 @@ void main() {
             ),
           );
           expect(scrollable.position.maxScrollExtent, 0);
-          // 44 px button rows and a 48 px EMERGENCY STOP.
+          // 44 px button rows and a 48 px RESET.
           expect(
             tester.getSize(find.widgetWithText(ControlButton, 'Left')).height,
             44,
           );
-          expect(tester.getSize(find.byType(EmergencyStopButton)).height, 48);
+          expect(tester.getSize(_resetButton()).height, 48);
 
           await tester.pumpWidget(const SizedBox());
           session.dispose();
@@ -475,7 +491,7 @@ void main() {
       expect(find.byType(AppBar), findsNothing);
       expect(
         tester.getRect(find.byType(TwinView)).left,
-        lessThan(tester.getRect(find.byType(EmergencyStopButton)).left),
+        lessThan(tester.getRect(_resetButton()).left),
       );
       expect(tester.getSize(find.byType(TwinView)), isNot(portraitTwin));
 

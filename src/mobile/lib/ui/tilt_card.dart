@@ -35,28 +35,19 @@ class TiltCard extends StatelessWidget {
     final isUnavailable = status == TiltSensorStatus.unavailable;
     final isOn = session.tiltEnabled;
     final rollDegrees = session.tiltRollDegrees;
-    // In idle the roll sets a drive speed, otherwise a target position.
-    final isDrive = session.usesDirectDrive;
     final targetMeters = session.tiltTargetMeters;
-    final driveVelocity = session.tiltDriveVelocityMetersPerSecond;
-    final outputValue = isDrive ? driveVelocity : targetMeters;
-    final outputFraction = isDrive
-        ? (driveVelocity == null
-              ? null
-              : driveVelocity / session.driveSpeedMetersPerSecond)
-        : (targetMeters == null ? null : targetMeters / targetLimitMeters);
+    final outputFraction = targetMeters == null
+        ? null
+        : targetMeters / targetLimitMeters;
 
     final String detailText;
     if (isUnavailable) {
       detailText = compact ? tiltUnavailableShortText : tiltUnavailableText;
-    } else if (!isAvailable || rollDegrees == null || outputValue == null) {
+    } else if (!isAvailable || rollDegrees == null || targetMeters == null) {
       detailText = 'Checking gyro...';
-    } else if (isDrive) {
-      detailText =
-          'Roll ${_signed(rollDegrees, 1)}°  →  Speed ${_signed(outputValue, 2)} m/s';
     } else {
       detailText =
-          'Roll ${_signed(rollDegrees, 1)}°  →  Target ${_signed(outputValue, 3)} m';
+          'Roll ${_signed(rollDegrees, 1)}°  →  Target ${_signed(targetMeters, 3)} m';
     }
 
     // A phone without the sensor is a normal case, not a fault: the dark theme says so in the

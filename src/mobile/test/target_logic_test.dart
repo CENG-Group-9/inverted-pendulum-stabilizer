@@ -282,42 +282,16 @@ void main() {
     });
   });
 
-  group('driveVelocityFromRollDegrees', () {
-    test('dead zone, linear to full scale, sign follows the roll', () {
-      expect(driveVelocityFromRollDegrees(0, 0.2), 0);
-      expect(driveVelocityFromRollDegrees(tiltDeadZoneDegrees, 0.2), 0);
-      expect(driveVelocityFromRollDegrees(-tiltDeadZoneDegrees, 0.2), 0);
-      expect(
-        driveVelocityFromRollDegrees(tiltFullScaleDegrees, 0.2),
-        closeTo(0.2, 1e-12),
-      );
-      expect(
-        driveVelocityFromRollDegrees(-tiltFullScaleDegrees, 0.3),
-        closeTo(-0.3, 1e-12),
-      );
-      expect(driveVelocityFromRollDegrees(80, 0.1), closeTo(0.1, 1e-12));
-      expect(driveVelocityFromRollDegrees(14.5, 0.2), closeTo(0.1, 1e-12));
-    });
-
-    test(
-      'TiltController gives a drive speed and forgets everything on reset',
-      () {
-        final controller = TiltController();
-        expect(controller.driveVelocityMetersPerSecond(0.2), isNull);
-        controller.addSample(14.5, 0);
-        expect(
-          controller.driveVelocityMetersPerSecond(0.2),
-          closeTo(0.1, 1e-12),
-        );
-        controller.setLevel();
-        expect(controller.driveVelocityMetersPerSecond(0.2), 0);
-        controller.reset();
-        expect(controller.hasSample, isFalse);
-        expect(controller.zeroOffsetDegrees, 0);
-        expect(controller.levelRollDegrees, isNull);
-        controller.addSample(10, 0);
-        expect(controller.levelRollDegrees, 10);
-      },
-    );
+  test('TiltController forgets everything on reset', () {
+    final controller = TiltController();
+    controller.addSample(14.5, 0);
+    controller.setLevel();
+    expect(controller.levelRollDegrees, 0);
+    controller.reset();
+    expect(controller.hasSample, isFalse);
+    expect(controller.zeroOffsetDegrees, 0);
+    expect(controller.levelRollDegrees, isNull);
+    controller.addSample(10, 0);
+    expect(controller.levelRollDegrees, 10);
   });
 }

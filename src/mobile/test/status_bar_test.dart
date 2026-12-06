@@ -27,6 +27,24 @@ String _bodyText(WidgetTester tester) {
       .join('|');
 }
 
+Telemetry _telemetry({
+  double x = 0,
+  double v = 0,
+  double angle = 0,
+  double omega = 0,
+  double target = 0,
+  PendulumMode mode = PendulumMode.idle,
+  ControllerKind controller = ControllerKind.lqr,
+}) => Telemetry(
+  cartPositionMeters: x,
+  cartVelocityMetersPerSecond: v,
+  rodAngleRadians: angle,
+  rodAngularVelocityRadiansPerSecond: omega,
+  targetCartPositionMeters: target,
+  controller: controller,
+  mode: mode,
+);
+
 void main() {
   group('StatusBar', () {
     for (final showConnection in [true, false]) {
@@ -55,62 +73,47 @@ void main() {
       });
     }
 
-    testWidgets('shows the SI values and dashes for what is unknown', (
-      tester,
-    ) async {
-      await _pumpStatusBar(
-        tester,
-        const Telemetry(
-          cartPositionMeters: 0,
-          cartVelocityMetersPerSecond: 0,
-          rodAngleRadians: math.pi,
-          rodAngularVelocityRadiansPerSecond: 0,
-        ),
-      );
+    testWidgets('shows the SI values', (tester) async {
+      await _pumpStatusBar(tester, _telemetry(angle: math.pi));
       final text = _bodyText(tester);
       expect(text, contains('Position +0.000 m'));
       expect(text, contains('Angle +3.142 rad'));
       expect(text, contains('Angular speed +0.00 rad/s'));
-      expect(text, contains('Target position —'));
-      expect(text, contains('Mode: —'));
-      expect(text, contains('Controller: —'));
+      expect(text, contains('Target position +0.000 m'));
+      expect(text, contains('Mode: Idle'));
+      expect(text, contains('Controller: LQR'));
     });
 
-    testWidgets('has no Speed or Fault cell and labels the target', (
-      tester,
-    ) async {
+    testWidgets('has no Speed cell and labels the target', (tester) async {
       await _pumpStatusBar(
         tester,
-        const Telemetry(
-          cartPositionMeters: 0.1,
-          cartVelocityMetersPerSecond: -0.2,
-          rodAngleRadians: 0.3,
-          rodAngularVelocityRadiansPerSecond: 0.4,
-          targetCartPositionMeters: 0.05,
+        _telemetry(
+          x: 0.1,
+          v: -0.2,
+          angle: 0.3,
+          omega: 0.4,
+          target: 0.05,
           mode: PendulumMode.fault,
-          fault: 'rod_fell',
         ),
       );
       final text = _bodyText(tester);
       expect(text, isNot(contains('Speed -0.200')));
       expect(text, isNot(contains('Fault:')));
-      expect(text, isNot(contains('rod_fell')));
       expect(text, contains('Target position +0.050 m'));
       expect(text, contains('Mode: Fault'));
     });
 
-    testWidgets('shows target, mode and controller when known', (tester) async {
+    testWidgets('shows target, mode and controller', (tester) async {
       await _pumpStatusBar(
         tester,
-        const Telemetry(
-          cartPositionMeters: 0.1234,
-          cartVelocityMetersPerSecond: -0.0567,
-          rodAngleRadians: -0.0314,
-          rodAngularVelocityRadiansPerSecond: 1.234,
-          targetCartPositionMeters: 0.378,
-          mode: PendulumMode.fault,
-          controller: ControllerKind.lqr,
-          fault: 'rod_fell',
+        _telemetry(
+          x: 0.1234,
+          v: -0.0567,
+          angle: -0.0314,
+          omega: 1.234,
+          target: 0.378,
+          mode: PendulumMode.stabilize,
+          controller: ControllerKind.rl,
         ),
       );
       final text = _bodyText(tester);
@@ -118,47 +121,8 @@ void main() {
       expect(text, contains('Target position +0.378 m'));
       expect(text, contains('Angle -0.031 rad'));
       expect(text, contains('Angular speed +1.23 rad/s'));
-      expect(text, contains('Mode: Fault'));
-      expect(text, contains('Controller: LQR'));
-    });
-
-    testWidgets('shows the phone target when the device reports none', (
-      tester,
-    ) async {
-      const telemetry = Telemetry(
-        cartPositionMeters: 0,
-        cartVelocityMetersPerSecond: 0,
-        rodAngleRadians: 0,
-        rodAngularVelocityRadiansPerSecond: 0,
-      );
-      Future<void> pump(double? targetMeters, Telemetry value) =>
-          tester.pumpWidget(
-            MaterialApp(
-              home: Scaffold(
-                body: StatusBar(
-                  connectionState: LinkConnectionState.connected,
-                  telemetry: value,
-                  targetMeters: targetMeters,
-                ),
-              ),
-            ),
-          );
-      await pump(0.123, telemetry);
-      expect(_bodyText(tester), contains('Target position +0.123 m'));
-      // A reported target wins.
-      await pump(
-        0.123,
-        const Telemetry(
-          cartPositionMeters: 0,
-          cartVelocityMetersPerSecond: 0,
-          rodAngleRadians: 0,
-          rodAngularVelocityRadiansPerSecond: 0,
-          targetCartPositionMeters: -0.05,
-        ),
-      );
-      expect(_bodyText(tester), contains('Target position -0.050 m'));
-      await pump(null, telemetry);
-      expect(_bodyText(tester), contains('Target position —'));
+      expect(text, contains('Mode: Balancing'));
+      expect(text, contains('Controller: RL'));
     });
 
     testWidgets('shows dashes without telemetry', (tester) async {
@@ -166,6 +130,9 @@ void main() {
       final text = _bodyText(tester);
       expect(text, contains('Position —'));
       expect(text, contains('Angular speed —'));
+      expect(text, contains('Target position —'));
+      expect(text, contains('Mode: —'));
+      expect(text, contains('Controller: —'));
     });
 
     testWidgets('keeps its height whatever the values are', (tester) async {
@@ -176,22 +143,15 @@ void main() {
 
       final reference = await sizeFor(null);
       for (final telemetry in [
-        const Telemetry(
-          cartPositionMeters: -12345.678,
-          cartVelocityMetersPerSecond: -9999.999,
-          rodAngleRadians: -123.456,
-          rodAngularVelocityRadiansPerSecond: -99999.99,
-          targetCartPositionMeters: -8888.888,
-          mode: PendulumMode.emergencyStop,
-          controller: ControllerKind.lqr,
-          fault: 'a_very_long_fault_name_that_would_wrap_somewhere',
+        _telemetry(
+          x: -12345.678,
+          v: -9999.999,
+          angle: -123.456,
+          omega: -99999.99,
+          target: -8888.888,
+          mode: PendulumMode.swingUp,
         ),
-        const Telemetry(
-          cartPositionMeters: 0,
-          cartVelocityMetersPerSecond: 0.007,
-          rodAngleRadians: 3.1,
-          rodAngularVelocityRadiansPerSecond: 0,
-        ),
+        _telemetry(v: 0.007, angle: 3.1),
       ]) {
         expect(await sizeFor(telemetry), reference);
       }
@@ -206,20 +166,6 @@ void main() {
   });
 
   group('CommandStatusLine', () {
-    test('firmware reject reasons read as sentences', () {
-      expect(
-        rejectionReasonText('not_available'),
-        'not enabled on the rig yet',
-      );
-      expect(rejectionReasonText('bad_value'), 'value out of range');
-      expect(
-        rejectionReasonText('unknown_command'),
-        'the rig does not know this command',
-      );
-      expect(rejectionReasonText('some_new_reason'), 'some_new_reason');
-      expect(rejectionReasonText(null), isNull);
-    });
-
     Future<void> pumpLine(WidgetTester tester, CommandFeedback? feedback) =>
         tester.pumpWidget(
           MaterialApp(
@@ -247,9 +193,8 @@ void main() {
       );
       final accepted = await heightFor(
         const CommandFeedback(
-          label: 'Swing-up',
+          label: 'Start',
           status: CommandFeedbackStatus.accepted,
-          id: 1,
         ),
       );
       expect(long, none);
@@ -260,41 +205,45 @@ void main() {
       await pumpLine(
         tester,
         const CommandFeedback(
-          label: 'Swing-up',
+          label: 'Start',
           status: CommandFeedbackStatus.sent,
-          id: 1,
         ),
       );
-      expect(find.text('Sent: Swing-up'), findsOneWidget);
+      expect(find.text('Sent: Start'), findsOneWidget);
     });
 
-    testWidgets('sent without an ack for a second', (tester) async {
+    testWidgets('accepted shows done and the label', (tester) async {
       await pumpLine(
         tester,
         const CommandFeedback(
-          label: 'Swing-up',
-          status: CommandFeedbackStatus.unconfirmed,
-          id: 1,
+          label: 'Start',
+          status: CommandFeedbackStatus.accepted,
         ),
       );
-      expect(find.text('Sent: Swing-up (no confirmation)'), findsOneWidget);
+      expect(find.text('✓ Done'), findsOneWidget);
+      expect(find.text('Start'), findsOneWidget);
     });
 
-    testWidgets('emergency stop the device does not confirm', (tester) async {
+    testWidgets('sent without a confirmation for a second', (tester) async {
       await pumpLine(
         tester,
         const CommandFeedback(
-          label: emergencyStopLabel,
+          label: 'Start',
           status: CommandFeedbackStatus.unconfirmed,
-          id: 2,
         ),
       );
-      expect(
-        find.text(
-          'Emergency stop sent, device does not confirm — check the rig',
+      expect(find.text('Sent: Start (no confirmation)'), findsOneWidget);
+    });
+
+    testWidgets('a reset the telemetry does not confirm', (tester) async {
+      await pumpLine(
+        tester,
+        const CommandFeedback(
+          label: resetLabel,
+          status: CommandFeedbackStatus.unconfirmed,
         ),
-        findsOneWidget,
       );
+      expect(find.text(resetUnconfirmedText), findsOneWidget);
     });
   });
 }
