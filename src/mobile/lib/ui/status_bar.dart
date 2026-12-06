@@ -2,10 +2,10 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
-import '../app/app_theme.dart';
+import 'app_theme.dart';
 
-import '../link/pendulum_link.dart';
-import '../protocol/protocol.dart';
+import '../communication/pendulum_link.dart';
+import '../communication/protocol.dart';
 
 String connectionLabel(LinkConnectionState state) {
   switch (state) {

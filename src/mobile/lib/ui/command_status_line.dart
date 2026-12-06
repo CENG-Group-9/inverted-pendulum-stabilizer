@@ -1,8 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 
-import '../app/app_theme.dart';
+import 'app_theme.dart';
 
-import '../app/command_feedback.dart';
+import '../logic/command_feedback.dart';
 
 const String resetUnconfirmedText =
     'Reset sent, device does not show idle — check the rig';

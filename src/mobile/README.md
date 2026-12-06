@@ -45,11 +45,14 @@ effect. Telemetry silent for 0.5 s means the link is lost.
 
 | Folder | Content |
 |---|---|
-| `lib/protocol/` | Telemetry and Command types; CSV wire format (see Protocol), parsers return null on bad input |
-| `lib/link/` | `PendulumLink`, `WebSocketLink`, `SimulatedLink`, `CartPoleSimulator` (pure physics, manual time step) |
-| `lib/control/` | Hold-to-move target logic and tilt mapping (pure Dart) |
-| `lib/app/` | `PendulumSession`: owns the link, turns input into commands |
-| `lib/ui/` | Digital twin painter, control panel, status bar, home page |
+| `lib/communication/` | Wire format (`Command`, `Telemetry`, CSV parsers that return null on bad input) and the links: `PendulumLink`, `WebSocketLink` |
+| `lib/simulation/` | `CartPoleSimulator` (physics, motor and sensor model, observer, LQR and swing-up), LQR design, `SimulatedLink` |
+| `lib/logic/` | `PendulumSession` (owns the link, turns input into commands, confirms them from telemetry) and the hold / tilt target logic |
+| `lib/rendering/` | 3D digital twin: camera and projection, scene painter, touch gestures |
+| `lib/ui/` | Home page, control panel, status bar, status line, tilt card, theme |
+| `lib/shared/` | Physical constants used by every module |
+
+Tests in `test/` use the same folders.
 
 ## Test
 

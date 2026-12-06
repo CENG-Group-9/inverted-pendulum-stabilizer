@@ -3,12 +3,12 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../app/app_theme.dart';
+import 'app_theme.dart';
 
-import '../app/command_feedback.dart';
-import '../app/pendulum_session.dart';
-import '../control/target_logic.dart';
-import '../protocol/telemetry.dart';
+import '../logic/command_feedback.dart';
+import '../logic/pendulum_session.dart';
+import '../logic/target_logic.dart';
+import '../communication/telemetry.dart';
 
 /// Move, start and controller buttons that drive the pendulum through [PendulumSession].
 class ControlPanel extends StatelessWidget {

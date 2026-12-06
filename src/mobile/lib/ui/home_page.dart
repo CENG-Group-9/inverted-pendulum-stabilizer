@@ -4,15 +4,15 @@ import 'dart:math' as math;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../app/app_theme.dart';
-import '../app/pendulum_session.dart';
-import '../protocol/protocol.dart';
+import 'app_theme.dart';
+import '../logic/pendulum_session.dart';
+import '../communication/protocol.dart';
 import 'command_status_line.dart';
 import 'control_panel.dart';
 import 'status_bar.dart';
 import 'tilt_card.dart';
-import 'twin_painter.dart';
-import 'twin_view.dart';
+import '../rendering/twin_painter.dart';
+import '../rendering/twin_view.dart';
 
 /// The twin never gets smaller than this; the page scrolls instead.
 const double minTwinHeight = 120;

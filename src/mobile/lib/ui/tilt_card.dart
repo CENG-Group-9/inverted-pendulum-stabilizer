@@ -1,10 +1,10 @@
 import 'package:material_ui/material_ui.dart';
 
-import '../app/app_theme.dart';
+import 'app_theme.dart';
 
-import '../app/pendulum_session.dart';
-import '../control/target_logic.dart';
-import '../protocol/physical_constants.dart';
+import '../logic/pendulum_session.dart';
+import '../logic/target_logic.dart';
+import '../shared/physical_constants.dart';
 import 'control_panel.dart';
 
 const String tiltUnavailableText = 'Gyro not available — use the buttons';

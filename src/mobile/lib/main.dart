@@ -1,8 +1,8 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
-import 'app/app_theme.dart';
-import 'app/pendulum_session.dart';
+import 'ui/app_theme.dart';
+import 'logic/pendulum_session.dart';
 import 'ui/home_page.dart';
 
 Future<void> main() async {
@@ -17,11 +17,7 @@ Future<void> main() async {
 }
 
 class PendulumApp extends StatefulWidget {
-  const PendulumApp({
-    super.key,
-    this.sessionFactory,
-    this.themeController,
-  });
+  const PendulumApp({super.key, this.sessionFactory, this.themeController});
 
   /// Lets tests supply a session with fake links.
   final PendulumSession Function()? sessionFactory;
