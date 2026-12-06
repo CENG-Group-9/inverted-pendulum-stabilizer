@@ -3,18 +3,19 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../app/app_theme.dart';
+import 'app_theme.dart';
 
-import '../app/command_feedback.dart';
-import '../app/pendulum_session.dart';
-import '../control/target_logic.dart';
+import '../logic/command_feedback.dart';
+import '../logic/pendulum_session.dart';
+import '../logic/target_logic.dart';
+import '../communication/telemetry.dart';
 
-/// Fallback and mode buttons that drive the pendulum through [PendulumSession].
+/// Move, start and controller buttons that drive the pendulum through [PendulumSession].
 class ControlPanel extends StatelessWidget {
   const ControlPanel({
     super.key,
     required this.session,
-    this.includeEmergencyStop = true,
+    this.includeReset = true,
     this.compact = false,
   });
 
@@ -23,54 +24,64 @@ class ControlPanel extends StatelessWidget {
   /// Shorter button rows (44 px) and a tighter selector, for the landscape layout.
   final bool compact;
 
-  /// False when the page shows [EmergencyStopButton] itself, pinned outside a scroll area.
-  final bool includeEmergencyStop;
+  /// False when the page shows [ResetButton] itself, pinned outside a scroll area.
+  final bool includeReset;
 
   @override
   Widget build(BuildContext context) {
     final gap = compact ? 3.0 : Space.x2;
-    // The gyro moves the cart while it is on; the buttons are for when it is off.
-    final showMoveButtons = !session.tiltEnabled;
+    // The gyro is the default way to move; the buttons are for no sensor or a gyro switched off.
+    final showMoveButtons = session.showsMoveButtons;
+    final controllerBlocked = session.blockedReason(
+      ControlAction.selectController,
+    );
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
         if (showMoveButtons) ...[_moveRow(gap), SizedBox(height: gap)],
         _buttonRow(
           gap,
-          const ['Hold upright', 'Stop'],
+          [
+            'Start',
+            for (final controller in ControllerKind.values) controller.label,
+          ],
           (showIcon) => [
             Expanded(
               child: ControlButton(
-                label: 'Hold upright',
-                icon: Icons.vertical_align_center,
+                label: 'Start',
+                icon: Icons.play_arrow,
                 showIcon: showIcon,
                 style: ControlButtonStyle.primary,
                 height: _buttonHeight,
-                isActive: session.isHoldingUpright,
-                blockedReason: session.blockedReason(ControlAction.holdUpright),
+                isActive: session.isRunning,
+                blockedReason: session.blockedReason(ControlAction.start),
                 onBlockedTap: (reason) =>
-                    session.reportBlocked('Hold upright', reason),
-                onPressed: session.holdUpright,
+                    session.reportBlocked('Start', reason),
+                onPressed: session.startBalancing,
               ),
             ),
-            SizedBox(width: gap),
-            Expanded(
-              child: ControlButton(
-                label: 'Stop',
-                icon: Icons.pause_circle_outline,
-                showIcon: showIcon,
-                height: _buttonHeight,
-                style: ControlButtonStyle.stop,
-                blockedReason: session.blockedReason(ControlAction.stop),
-                onBlockedTap: (reason) => session.reportBlocked('Stop', reason),
-                onPressed: session.stop,
+            for (final controller in ControllerKind.values) ...[
+              SizedBox(width: gap),
+              Expanded(
+                child: ControlButton(
+                  label: controller.label,
+                  icon: Icons.tune,
+                  showIcon: showIcon,
+                  style: ControlButtonStyle.swing,
+                  height: _buttonHeight,
+                  isActive: session.activeController == controller,
+                  blockedReason: controllerBlocked,
+                  onBlockedTap: (reason) =>
+                      session.reportBlocked(controller.label, reason),
+                  onPressed: () => session.selectController(controller),
+                ),
               ),
-            ),
+            ],
           ],
         ),
-        if (includeEmergencyStop) ...[
+        if (includeReset) ...[
           SizedBox(height: gap),
-          EmergencyStopButton(session: session),
+          ResetButton(session: session),
         ],
       ],
     );
@@ -163,13 +174,9 @@ class ControlPanel extends StatelessWidget {
   }
 }
 
-/// The big red button; never blocked.
-class EmergencyStopButton extends StatelessWidget {
-  const EmergencyStopButton({
-    super.key,
-    required this.session,
-    this.height = 64,
-  });
+/// The big red button (`R`: stop, clear the fault, back to idle); never blocked.
+class ResetButton extends StatelessWidget {
+  const ResetButton({super.key, required this.session, this.height = 64});
 
   final PendulumSession session;
   final double height;
@@ -177,12 +184,12 @@ class EmergencyStopButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ControlButton(
-      label: emergencyStopLabel,
+      label: resetLabel,
       icon: Icons.warning_amber_rounded,
       style: ControlButtonStyle.danger,
       height: height,
       heavyHaptic: true,
-      onPressed: session.emergencyStop,
+      onPressed: session.reset,
     );
   }
 }
@@ -380,9 +387,9 @@ class _ControlButtonState extends State<ControlButton> {
     );
   }
 
-  /// The site's look for the dark theme. One gradient primary (Hold upright); Swing-up is a
-  /// purple tint that lights up while active; Left / Right are blue; Center, Set level and Stop
-  /// are the site's plain `.btn`; EMERGENCY STOP is solid red with a glow.
+  /// The site's look for the dark theme. One gradient primary (Start); the controller buttons are
+  /// a purple tint that lights up while active; Left / Right are blue; Center and Set level are
+  /// the site's plain `.btn`; RESET is solid red with a glow.
   _ButtonLook _neonLook(BalerionColors site, ColorScheme scheme) {
     final style = widget.style;
     final isActive = widget.isActive;

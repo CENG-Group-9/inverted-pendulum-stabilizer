@@ -2,10 +2,10 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
-import '../app/app_theme.dart';
+import 'app_theme.dart';
 
-import '../link/pendulum_link.dart';
-import '../protocol/protocol.dart';
+import '../communication/pendulum_link.dart';
+import '../communication/protocol.dart';
 
 String connectionLabel(LinkConnectionState state) {
   switch (state) {
@@ -28,14 +28,12 @@ String modeLabel(PendulumMode? mode) {
       return 'Swing-up';
     case PendulumMode.stabilize:
       return 'Balancing';
-    case PendulumMode.emergencyStop:
-      return 'Emergency stop';
     case PendulumMode.fault:
       return 'Fault';
   }
 }
 
-/// Colour of a mode: Idle muted, Swing-up purple, Balancing green, Emergency / Fault red.
+/// Colour of a mode: Idle muted, Swing-up purple, Balancing green, Fault red.
 Color modeColor(BalerionColors site, PendulumMode? mode) {
   switch (mode) {
     case null:
@@ -45,7 +43,6 @@ Color modeColor(BalerionColors site, PendulumMode? mode) {
       return site.purple;
     case PendulumMode.stabilize:
       return site.good;
-    case PendulumMode.emergencyStop:
     case PendulumMode.fault:
       return site.red;
   }
@@ -106,16 +103,12 @@ class StatusBar extends StatelessWidget {
     super.key,
     required this.connectionState,
     required this.telemetry,
-    this.targetMeters,
     this.showConnection = true,
     this.compact = false,
   });
 
   final LinkConnectionState connectionState;
   final Telemetry? telemetry;
-
-  /// Target to show when the device reports none (the phone's own last `set_target`).
-  final double? targetMeters;
 
   /// False hides the connection dot and label (the simulation is always connected).
   final bool showConnection;
@@ -151,7 +144,7 @@ class StatusBar extends StatelessWidget {
       strong: site.neon,
     );
     final position = current?.cartPositionMeters;
-    final target = current?.targetCartPositionMeters ?? targetMeters;
+    final target = current?.targetCartPositionMeters;
     final angle = current?.rodAngleRadians;
 
     final List<List<_Cell>> rows;
@@ -171,7 +164,7 @@ class StatusBar extends StatelessWidget {
           modeCell,
           _Cell(
             'Controller: ',
-            current?.controller?.wireName.toUpperCase() ?? '—',
+            current?.controller.label ?? '—',
             template: 'LQR',
           ),
         ],

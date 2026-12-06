@@ -1,58 +1,21 @@
 import 'package:material_ui/material_ui.dart';
 
-import '../app/app_theme.dart';
+import 'app_theme.dart';
 
-import '../app/command_feedback.dart';
+import '../logic/command_feedback.dart';
 
-/// Reason for a rejected command (`ack.reason` from the firmware), without a prefix.
-String? rejectionReasonText(String? reason) {
-  switch (reason) {
-    case 'rod_not_upright':
-      return 'rod not upright';
-    case 'not_stabilizing':
-      return 'switch to balancing first (Hold upright)';
-    case 'not_idle':
-      return 'press Stop first to go idle';
-    case 'not_available':
-      return 'not enabled on the rig yet';
-    case 'bad_value':
-      return 'value out of range';
-    case 'unknown_command':
-      return 'the rig does not know this command';
-    case null:
-      return null;
-    default:
-      return reason;
-  }
-}
+const String resetUnconfirmedText =
+    'Reset sent, device does not show idle — check the rig';
 
-/// "Driving left 0.20 m/s" for a drive velocity (negative is left).
-String drivingText(double velocityMetersPerSecond) =>
-    'Driving ${velocityMetersPerSecond < 0 ? 'left' : 'right'} '
-    '${velocityMetersPerSecond.abs().toStringAsFixed(2)} m/s';
-
-const String driveStoppedText = 'Drive stopped';
-
-const String emergencyStopUnconfirmedText =
-    'Emergency stop sent, device does not confirm — check the rig';
-
-/// One line under the twin: what was sent last and what the ESP32 answered.
+/// One line under the twin: what was sent last and whether the telemetry shows its effect.
 class CommandStatusLine extends StatelessWidget {
   const CommandStatusLine({
     super.key,
     required this.feedback,
-    this.drivingVelocityMetersPerSecond,
-    this.driveJustStopped = false,
     this.compact = false,
   });
 
   final CommandFeedback? feedback;
-
-  /// Velocity of a running drive; shown instead of the last command (a blocked message wins).
-  final double? drivingVelocityMetersPerSecond;
-
-  /// A drive ended a moment ago; shown instead of the last command.
-  final bool driveJustStopped;
 
   /// One line instead of two, for the landscape layout.
   final bool compact;
@@ -85,42 +48,20 @@ class CommandStatusLine extends StatelessWidget {
         text = 'Sent: ${current!.label}';
         color = colors.onSurface;
       case CommandFeedbackStatus.unconfirmed:
-        text = current!.label == emergencyStopLabel
-            ? emergencyStopUnconfirmedText
+        text = current!.label == resetLabel
+            ? resetUnconfirmedText
             : 'Sent: ${current.label} (no confirmation)';
-        color = current.label == emergencyStopLabel
-            ? bad
-            : colors.onSurfaceVariant;
+        color = current.label == resetLabel ? bad : colors.onSurfaceVariant;
       case CommandFeedbackStatus.accepted:
-        text = '✓ Accepted';
+        text = '✓ Done';
         color = good;
         trailing = current!.label;
-      case CommandFeedbackStatus.rejected:
-        final reason = rejectionReasonText(current!.message);
-        text = reason == null ? '✗ Rejected' : '✗ Rejected: $reason';
-        color = bad;
-        trailing = current.label;
       case CommandFeedbackStatus.blocked:
         text = current!.message ?? 'Not available right now';
         color = neon ? Colors.orange : Colors.orange.shade800;
     }
     // Nothing to report: the dark theme shows a quiet card instead of a tinted box.
-    var isQuiet = current == null;
-    final driving = drivingVelocityMetersPerSecond;
-    if (current?.status != CommandFeedbackStatus.blocked &&
-        current?.label != emergencyStopLabel) {
-      if (driving != null) {
-        text = drivingText(driving);
-        color = neon ? site.blue : colors.primary;
-        trailing = null;
-        isQuiet = false;
-      } else if (driveJustStopped) {
-        text = driveStoppedText;
-        color = colors.onSurfaceVariant;
-        trailing = null;
-        isQuiet = true;
-      }
-    }
+    final isQuiet = current == null;
     final lineCount = compact ? 1 : 2;
     // Fixed height for two lines at the current text scale, whatever the message, so the
     // twin above never resizes.

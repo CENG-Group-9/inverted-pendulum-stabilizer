@@ -4,15 +4,15 @@ import 'dart:math' as math;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../app/app_theme.dart';
-import '../app/pendulum_session.dart';
-import '../protocol/protocol.dart';
+import 'app_theme.dart';
+import '../logic/pendulum_session.dart';
+import '../communication/protocol.dart';
 import 'command_status_line.dart';
 import 'control_panel.dart';
 import 'status_bar.dart';
 import 'tilt_card.dart';
-import 'twin_painter.dart';
-import 'twin_view.dart';
+import '../rendering/twin_painter.dart';
+import '../rendering/twin_view.dart';
 
 /// The twin never gets smaller than this; the page scrolls instead.
 const double minTwinHeight = 120;
@@ -20,18 +20,16 @@ const double minTwinHeight = 120;
 /// Share of the width (percent) the twin takes in landscape.
 const int landscapeTwinFlex = 58;
 
-String? emergencyBannerText(EmergencyStopState state, bool isConnected) {
+String? resetBannerText(ResetState state, bool isConnected) {
   switch (state) {
-    case EmergencyStopState.none:
+    case ResetState.none:
       return null;
-    case EmergencyStopState.pending:
+    case ResetState.pending:
       return isConnected
-          ? 'Sending emergency stop...'
-          : 'Emergency stop not sent: not connected, will be sent when connected';
-    case EmergencyStopState.acknowledged:
-      return 'Emergency stop confirmed. Press Stop to continue.';
-    case EmergencyStopState.failed:
-      return 'No confirmation for the emergency stop! Stop the device physically.';
+          ? 'Sending reset...'
+          : 'Reset not sent: not connected, will be sent when connected';
+    case ResetState.failed:
+      return 'No confirmation for the reset! Stop the device physically.';
   }
 }
 
@@ -141,30 +139,13 @@ class _HomePageState extends State<HomePage> {
 
   Widget _appBarTitle(BuildContext context) {
     final theme = Theme.of(context);
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        GradientTitle(
-          'Balerion',
-          style: theme.textTheme.titleLarge?.copyWith(
-            fontSize: 20,
-            height: 1.1,
-            letterSpacing: 1,
-          ),
-        ),
-        Text(
-          'Inverted Pendulum',
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(
-            fontFamily: bodyFont,
-            fontSize: 12,
-            height: 1.2,
-            color: BalerionColors.of(context).muted,
-          ),
-        ),
-      ],
+    return GradientTitle(
+      'Inverted Pendulum',
+      style: theme.textTheme.titleLarge?.copyWith(
+        fontSize: 20,
+        height: 1.1,
+        letterSpacing: 1,
+      ),
     );
   }
 
@@ -213,7 +194,7 @@ class _HomePageState extends State<HomePage> {
 
   Widget _twinPanel(BuildContext context) {
     final panel = _twinFrame(context);
-    final banner = _emergencyBanner();
+    final banner = _resetBanner();
     if (banner == null) return panel;
     return Stack(
       fit: StackFit.expand,
@@ -294,23 +275,21 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
-  /// The emergency banner, or null when there is none. It lies over the bottom of the twin, so it
-  /// never pushes Stop or anything else down the page.
-  Widget? _emergencyBanner() {
-    final bannerText = emergencyBannerText(
-      _session.emergencyStopState,
+  /// The reset banner, or null when there is none. It lies over the bottom of the twin, so it
+  /// never pushes anything down the page.
+  Widget? _resetBanner() {
+    final bannerText = resetBannerText(
+      _session.resetState,
       _session.isLinkConnected,
     );
     if (bannerText == null) return null;
     final neon = BalerionColors.of(context).neon;
     return Container(
-      key: const ValueKey('emergency-banner'),
+      key: const ValueKey('reset-banner'),
       width: double.infinity,
       padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
-        color: _session.emergencyStopState == EmergencyStopState.acknowledged
-            ? (neon ? const Color(0xFF178A5A) : Colors.green.shade700)
-            : (neon ? const Color(0xFFC81E2E) : Colors.red.shade700),
+        color: neon ? const Color(0xFFC81E2E) : Colors.red.shade700,
         borderRadius: BorderRadius.circular(neon ? 12 : 8),
       ),
       child: Text(
@@ -323,21 +302,16 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
-  /// The EMERGENCY STOP button, pinned at the bottom.
-  List<Widget> _emergencyArea({double buttonHeight = 64, double gap = 8}) {
+  /// The RESET button, pinned at the bottom.
+  List<Widget> _resetArea({double buttonHeight = 64, double gap = 8}) {
     return [
       SizedBox(height: gap),
-      EmergencyStopButton(session: _session, height: buttonHeight),
+      ResetButton(session: _session, height: buttonHeight),
     ];
   }
 
   Widget _statusLine({bool compact = false}) {
-    return CommandStatusLine(
-      feedback: _session.feedback,
-      drivingVelocityMetersPerSecond: _session.drivingVelocityMetersPerSecond,
-      driveJustStopped: _session.driveJustStopped,
-      compact: compact,
-    );
+    return CommandStatusLine(feedback: _session.feedback, compact: compact);
   }
 
   Widget _buildPortrait(BuildContext context) {
@@ -346,7 +320,7 @@ class _HomePageState extends State<HomePage> {
       children: [
         _linkSelector(),
         const SizedBox(height: 8),
-        // Only this middle part scrolls; the banner and EMERGENCY STOP stay pinned below.
+        // Only this middle part scrolls; the banner and RESET stay pinned below.
         Expanded(
           child: LayoutBuilder(
             builder: (context, constraints) {
@@ -361,7 +335,6 @@ class _HomePageState extends State<HomePage> {
                         StatusBar(
                           connectionState: _session.connectionState,
                           telemetry: telemetry,
-                          targetMeters: _session.displayTargetMeters,
                           showConnection: _session.linkKind == LinkKind.esp32,
                         ),
                         const SizedBox(height: 8),
@@ -381,10 +354,7 @@ class _HomePageState extends State<HomePage> {
                         const SizedBox(height: 8),
                         TiltCard(session: _session),
                         const SizedBox(height: 8),
-                        ControlPanel(
-                          session: _session,
-                          includeEmergencyStop: false,
-                        ),
+                        ControlPanel(session: _session, includeReset: false),
                       ],
                     ),
                   ),
@@ -393,13 +363,13 @@ class _HomePageState extends State<HomePage> {
             },
           ),
         ),
-        ..._emergencyArea(),
+        ..._resetArea(),
       ],
     );
   }
 
   /// Two panes: the twin on the left at full height, everything else in a column on the right.
-  /// Only the middle of the right column scrolls; EMERGENCY STOP stays pinned at its bottom.
+  /// Only the middle of the right column scrolls; RESET stays pinned at its bottom.
   Widget _buildLandscape(BuildContext context) {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -427,7 +397,6 @@ class _HomePageState extends State<HomePage> {
                       StatusBar(
                         connectionState: _session.connectionState,
                         telemetry: _session.telemetry,
-                        targetMeters: _session.displayTargetMeters,
                         showConnection: _session.linkKind == LinkKind.esp32,
                         compact: true,
                       ),
@@ -438,14 +407,14 @@ class _HomePageState extends State<HomePage> {
                       const SizedBox(height: 3),
                       ControlPanel(
                         session: _session,
-                        includeEmergencyStop: false,
+                        includeReset: false,
                         compact: true,
                       ),
                     ],
                   ),
                 ),
               ),
-              ..._emergencyArea(buttonHeight: 48, gap: 3),
+              ..._resetArea(buttonHeight: 48, gap: 3),
             ],
           ),
         ),
