@@ -1,6 +1,6 @@
 #pragma once
 
-#include "safety_monitor.h"
+#include "core/safety_monitor.h"
 
 namespace pendulum::firmware {
 

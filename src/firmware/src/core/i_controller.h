@@ -1,7 +1,7 @@
 #pragma once
 
-#include "control_supervisor.h"
-#include "plant_state.h"
+#include "core/control_supervisor.h"
+#include "core/plant_state.h"
 
 namespace pendulum::firmware {
 

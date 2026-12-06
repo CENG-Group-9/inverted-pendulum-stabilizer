@@ -1,4 +1,4 @@
-#include "jog_controller.h"
+#include "controllers/jog_controller.h"
 
 #include <algorithm>
 #include <cmath>
@@ -17,10 +17,21 @@ JogConfig sanitize_config(const JogConfig& config) {
                           ? config.travel_limit_radians
                           : 0.0F};
     const float taper{std::isfinite(config.taper_radians) && config.taper_radians > 0.0F ? config.taper_radians : 0.0F};
-    const float hold_timeout{std::isfinite(config.hold_timeout_seconds) && config.hold_timeout_seconds > 0.0F
-                                 ? config.hold_timeout_seconds
-                                 : 0.0F};
-    return JogConfig{min_duty, max_duty, step, limit, taper, hold_timeout, config.is_travel_limited};
+    const auto positive_or_zero = [](float value) {
+        return std::isfinite(value) && value > 0.0F ? value : 0.0F;
+    };
+    const float repeat_timeout{positive_or_zero(config.repeat_timeout_seconds)};
+    // İlk basış süresi tekrar süresinden kısa olamaz; yoksa tutarken motor kesilir
+    const float first_press_timeout{
+        std::max(positive_or_zero(config.first_press_timeout_seconds), repeat_timeout)};
+    return JogConfig{min_duty,
+                     max_duty,
+                     step,
+                     limit,
+                     taper,
+                     repeat_timeout,
+                     config.is_travel_limited,
+                     first_press_timeout};
 }
 
 } // namespace
@@ -52,18 +63,24 @@ float JogController::compute_duty_ratio(const PlantState& state) {
 void JogController::reset() {
     direction_ = 0.0F;
     seconds_since_direction_command_ = 0.0F;
+    is_key_repeating_ = false;
     duty_ratio_ = config_.min_duty_ratio;
+}
+
+void JogController::press_direction(float direction) {
+    // Aynı yönde, süre dolmadan gelen komut tuşun basılı tutulduğunu gösterir (tekrar olayı)
+    is_key_repeating_ = direction_ == direction;
+    direction_ = direction;
+    seconds_since_direction_command_ = 0.0F;
 }
 
 void JogController::on_operator_command(OperatorCommand command) {
     switch (command) {
     case OperatorCommand::JogRight:
-        direction_ = 1.0F;
-        seconds_since_direction_command_ = 0.0F;
+        press_direction(1.0F);
         break;
     case OperatorCommand::JogLeft:
-        direction_ = -1.0F;
-        seconds_since_direction_command_ = 0.0F;
+        press_direction(-1.0F);
         break;
     case OperatorCommand::SpeedUp:
         duty_ratio_ = std::min(duty_ratio_ + config_.duty_step_ratio, config_.max_duty_ratio);
@@ -83,8 +100,11 @@ void JogController::advance_time(float elapsed_seconds) {
     // Geçersiz ya da negatif süre sayacı ilerletmez
     seconds_since_direction_command_ += elapsed_seconds > 0.0F ? elapsed_seconds : 0.0F;
     // Tuş bırakıldı: yön komutu yenilenmediği için motor durur
-    if (seconds_since_direction_command_ > config_.hold_timeout_seconds) {
+    const float timeout_seconds{is_key_repeating_ ? config_.repeat_timeout_seconds
+                                                   : config_.first_press_timeout_seconds};
+    if (seconds_since_direction_command_ > timeout_seconds) {
         direction_ = 0.0F;
+        is_key_repeating_ = false;
     }
 }
 

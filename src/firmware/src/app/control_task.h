@@ -1,11 +1,11 @@
 #pragma once
 
-#include "control_core.h"
+#include "core/control_core.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/task.h"
-#include "motor_driver.h"
-#include "quadrature_encoder.h"
+#include "drivers/motor_driver.h"
+#include "drivers/quadrature_encoder.h"
 
 namespace pendulum::firmware {
 

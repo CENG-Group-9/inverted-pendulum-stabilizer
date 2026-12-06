@@ -1,4 +1,4 @@
-#include "quadrature_encoder.h"
+#include "drivers/quadrature_encoder.h"
 
 #include "esp_attr.h"
 #include "esp_err.h"

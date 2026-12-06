@@ -1,6 +1,6 @@
 #pragma once
 
-#include "i_controller.h"
+#include "core/i_controller.h"
 
 namespace pendulum::firmware {
 
@@ -14,10 +14,14 @@ struct JogConfig {
     float travel_limit_radians;
     // Sınıra bu kadar yaklaşınca hız doğrusal olarak sıfıra iner
     float taper_radians;
-    // Son yön komutundan bu kadar süre sonra yeni komut gelmezse motor durur (tuş bırakıldı sayılır)
-    float hold_timeout_seconds{0.6F};
+    // Tuş tekrarı akarken bu kadar süre komut gelmezse motor durur (tuş bırakıldı sayılır)
+    // Tekrar aralığından uzun olmalı, yoksa basılı tutarken motor kesilir
+    float repeat_timeout_seconds{0.6F};
     // false ise konum sınırı uygulanmaz; motor yalnızca tuş basılı tutuldukça gider
     bool is_travel_limited{true};
+    // İlk basıştan sonra tekrar olayları başlayana kadar motor bu süre gider
+    // Tekrar gecikmesinden uzun olmalı
+    float first_press_timeout_seconds{0.6F};
 };
 
 // Manuel sürüş: yön ve hız komutla seçilir, sınıra yaklaşırken hız düşer, sınırda motor durur
@@ -35,10 +39,14 @@ public:
     [[nodiscard]] float speed_setting_ratio() const override;
 
 private:
+    void press_direction(float direction);
+
     JogConfig config_;
     // +1 sağ, -1 sol, 0 duruyor
     float direction_{0.0F};
     float seconds_since_direction_command_{0.0F};
+    // true ise tuş basılı tutuluyor ve tekrar olayları geliyor
+    bool is_key_repeating_{false};
     float duty_ratio_;
 };
 

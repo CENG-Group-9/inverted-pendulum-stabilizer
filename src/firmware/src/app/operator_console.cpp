@@ -1,5 +1,6 @@
-#include "operator_console.h"
+#include "app/operator_console.h"
 
+#include <cstddef>
 #include <cstdio>
 
 #include "esp_log.h"
@@ -17,16 +18,8 @@ constexpr std::uint32_t kPollPeriodMs{20};
 constexpr std::int64_t kRunningStatusPeriodMicroseconds{500000};
 constexpr std::int64_t kIdleStatusPeriodMicroseconds{2000000};
 constexpr float kDegreesPerRadian{57.2957795F};
-
-// Terminal renkleri (ANSI)
-constexpr const char* kColorReset{"\x1b[0m"};
-constexpr const char* kColorBold{"\x1b[1m"};
-constexpr const char* kColorDim{"\x1b[2m"};
-constexpr const char* kColorRed{"\x1b[31m"};
-constexpr const char* kColorGreen{"\x1b[32m"};
-constexpr const char* kColorYellow{"\x1b[33m"};
-constexpr const char* kColorMagenta{"\x1b[35m"};
-constexpr const char* kColorCyan{"\x1b[36m"};
+constexpr float kPercentPerRatio{100.0F};
+constexpr std::size_t kAngleTextCapacity{24};
 
 } // namespace
 
@@ -142,7 +135,7 @@ void OperatorConsole::handle_arrow_key(int final_character) {
     // Hata varken ok tuşları hareket ettirmez; önce hata operatör onayıyla temizlenmelidir
     const ControlMode mode{control_task_.snapshot().outputs.mode};
     if (mode == ControlMode::Faulted) {
-        std::printf("%s HATA var: önce r ile temizle (araba ortada olmalı)%s\n", kColorRed, kColorReset);
+        std::printf("HATA var: önce r ile temizle (araba ortada olmalı)\n");
         std::fflush(stdout);
         return;
     }
@@ -176,8 +169,7 @@ void OperatorConsole::post_and_report(OperatorCommand command) {
         vTaskDelay(pdMS_TO_TICKS(50));
         const ControlSnapshot snapshot{control_task_.snapshot()};
         if (snapshot.last_start_rejection != StartRejection::None) {
-            std::printf("%s Başlatma reddedildi: %s%s\n", kColorRed, to_string(snapshot.last_start_rejection),
-                        kColorReset);
+            std::printf("Başlatma reddedildi: %s\n", to_string(snapshot.last_start_rejection));
             std::fflush(stdout);
             return;
         }
@@ -188,68 +180,61 @@ void OperatorConsole::post_and_report(OperatorCommand command) {
 }
 
 void OperatorConsole::print_help() const {
-    std::printf("\n%s KOMUTLAR: →/← basılı tut: git, bırak: dur  ↑=hızlan  ↓=yavaşla | boşluk/s=durdur | r=hatayı temizle (araba ortada olmalı) | "
-                "h=heartbeat | ?=yardım%s\n",
-                kColorBold, kColorReset);
+    std::printf("\nKOMUTLAR\n"
+                "  → ←         basılı tut: git, bırak: dur\n"
+                "  ↑ ↓         hızlan / yavaşla\n"
+                "  a           başlat\n"
+                "  boşluk, s   durdur\n"
+                "  r           hatayı temizle (araba ortada olmalı)\n"
+                "  h           heartbeat + durum\n"
+                "  ?           yardım\n");
     std::fflush(stdout);
 }
 
-void OperatorConsole::print_status() {
+void OperatorConsole::print_status() const {
     const ControlSnapshot snapshot{control_task_.snapshot()};
     const ControlOutputs& outputs{snapshot.outputs};
     const PlantState& plant{outputs.plant_state};
 
-    const char* mode_color{kColorGreen};
     const char* mode_text{"ÇALIŞIYOR"};
     if (outputs.mode == ControlMode::Disarmed) {
-        mode_color = kColorYellow;
         mode_text = "DURDU";
     } else if (outputs.mode == ControlMode::Faulted) {
-        mode_color = kColorRed;
         mode_text = "HATA";
     }
 
-    // Son yazdırmadan beri sayım değiştiyse encoder hareket ediyordur
-    const bool is_cart_moving{snapshot.cart_encoder.raw_count != previous_cart_count_};
-    const bool is_pendulum_moving{snapshot.pendulum_encoder.raw_count != previous_pendulum_count_};
-    previous_cart_count_ = snapshot.cart_encoder.raw_count;
-    previous_pendulum_count_ = snapshot.pendulum_encoder.raw_count;
+    std::printf("\nDURUM  : %s | motor %s", mode_text,
+                snapshot.is_motor_enabled ? "açık" : "kapalı");
+    // Hız ayarı sadece manuel sürüşte vardır
+    if (outputs.speed_setting_ratio > 0.0F) {
+        std::printf(" | hız %%%.0f",
+                    static_cast<double>(outputs.speed_setting_ratio * kPercentPerRatio));
+    }
+    if (outputs.fault != ControlFault::None) {
+        std::printf(" | hata: %s", to_string(outputs.fault));
+    }
+    if (outputs.safety_fault != SafetyFault::None) {
+        std::printf(" (%s)", to_string(outputs.safety_fault));
+    }
+    std::printf("\n");
 
-    const EncoderDiagnostics& cart{snapshot.cart_encoder};
-    const EncoderDiagnostics& pendulum{snapshot.pendulum_encoder};
-
-    std::printf("\n%s%s DURUM  : %-10s%s hata=%s%s%s güvenlik=%s%s%s | motor=%s hız ayarı=%%%.0f hedef=%+.2f uygulanan=%+.2f%s\n",
-                kColorBold, mode_color, mode_text, kColorReset,
-                outputs.fault == ControlFault::None ? kColorGreen : kColorRed, to_string(outputs.fault), kColorReset,
-                outputs.safety_fault == SafetyFault::None ? kColorGreen : kColorRed, to_string(outputs.safety_fault),
-                kColorReset, snapshot.is_motor_enabled ? "AÇIK" : "kapalı",
-                static_cast<double>(outputs.speed_setting_ratio * 100.0F), static_cast<double>(outputs.target_duty_ratio), static_cast<double>(snapshot.applied_duty_ratio),
-                kColorReset);
-
-    std::printf("%s ARABA  : %s sayım=%-7ld konum=%+7.2f rad  hız=%+7.2f rad/s | pin A=%d B=%d | geçiş A=%lu B=%lu%s\n",
-                kColorCyan, is_cart_moving ? "●" : "○", static_cast<long>(cart.raw_count),
+    std::printf("ARABA  : sayım %ld | konum %+.2f rad | hız %+.2f rad/s\n",
+                static_cast<long>(snapshot.cart_encoder.raw_count),
                 static_cast<double>(plant.cart_shaft_position_radians),
-                static_cast<double>(plant.cart_shaft_speed_radians_per_second), cart.pin_levels & 1,
-                (cart.pin_levels >> 1) & 1, static_cast<unsigned long>(cart.pin_toggle_counts[0]),
-                static_cast<unsigned long>(cart.pin_toggle_counts[1]), kColorReset);
+                static_cast<double>(plant.cart_shaft_speed_radians_per_second));
 
-    char angle_text[24]{};
+    char angle_text[kAngleTextCapacity]{};
     if (outputs.is_pendulum_angle_known) {
-        std::snprintf(angle_text, sizeof(angle_text), "%+7.1f°", static_cast<double>(plant.pendulum_angle_radians * kDegreesPerRadian));
+        std::snprintf(angle_text, sizeof(angle_text), "%+.1f°",
+                      static_cast<double>(plant.pendulum_angle_radians * kDegreesPerRadian));
     } else {
         std::snprintf(angle_text, sizeof(angle_text), "bilinmiyor");
     }
-    std::printf("%s SARKAÇ : %s sayım=%-7ld açı=%-10s hız=%+7.2f rad/s | pin A=%d B=%d Z=%d | geçiş A=%lu B=%lu Z=%lu | Z darbesi=%lu | Z hata=%ld%s\n",
-                kColorMagenta, is_pendulum_moving ? "●" : "○", static_cast<long>(pendulum.raw_count), angle_text,
-                static_cast<double>(plant.pendulum_speed_radians_per_second), pendulum.pin_levels & 1,
-                (pendulum.pin_levels >> 1) & 1, (pendulum.pin_levels >> 2) & 1,
-                static_cast<unsigned long>(pendulum.pin_toggle_counts[0]),
-                static_cast<unsigned long>(pendulum.pin_toggle_counts[1]),
-                static_cast<unsigned long>(pendulum.pin_toggle_counts[2]),
-                static_cast<unsigned long>(pendulum.index_event_count), static_cast<long>(outputs.index_error_counts),
-                kColorReset);
-    std::printf("%s ● hareket var  ○ hareket yok  | gecikme aşımı=%lu%s\n", kColorDim,
-                static_cast<unsigned long>(snapshot.overrun_count), kColorReset);
+    std::printf("SARKAÇ : sayım %ld | açı %s | hız %+.2f rad/s | Z darbesi %lu, Z hata %ld\n",
+                static_cast<long>(snapshot.pendulum_encoder.raw_count), angle_text,
+                static_cast<double>(plant.pendulum_speed_radians_per_second),
+                static_cast<unsigned long>(snapshot.pendulum_encoder.index_event_count),
+                static_cast<long>(outputs.index_error_counts));
     std::fflush(stdout);
 }
 

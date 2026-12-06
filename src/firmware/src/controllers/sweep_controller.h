@@ -1,6 +1,6 @@
 #pragma once
 
-#include "i_controller.h"
+#include "core/i_controller.h"
 
 namespace pendulum::firmware {
 

@@ -2,7 +2,7 @@
 
 #include <unity.h>
 
-#include "safety_monitor.h"
+#include "core/safety_monitor.h"
 
 using pendulum::firmware::SafetyFault;
 using pendulum::firmware::SafetyInput;

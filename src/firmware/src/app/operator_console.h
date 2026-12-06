@@ -1,6 +1,6 @@
 #pragma once
 
-#include "control_task.h"
+#include "app/control_task.h"
 
 namespace pendulum::firmware {
 
@@ -28,13 +28,11 @@ private:
     [[nodiscard]] bool post_command_checked(OperatorCommand command);
     void post_and_report(OperatorCommand command);
     void print_help() const;
-    void print_status();
+    void print_status() const;
 
     ControlTask& control_task_;
     TaskHandle_t task_handle_{nullptr};
     EscapeState escape_state_{EscapeState::None};
-    std::int32_t previous_cart_count_{0};
-    std::int32_t previous_pendulum_count_{0};
 };
 
 } // namespace pendulum::firmware

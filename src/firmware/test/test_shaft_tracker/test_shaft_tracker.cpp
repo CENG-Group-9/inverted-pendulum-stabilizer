@@ -3,7 +3,7 @@
 
 #include <unity.h>
 
-#include "shaft_tracker.h"
+#include "core/shaft_tracker.h"
 
 using pendulum::firmware::ShaftTracker;
 

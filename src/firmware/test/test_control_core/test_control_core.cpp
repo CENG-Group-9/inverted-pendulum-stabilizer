@@ -1,6 +1,6 @@
 #include <unity.h>
 
-#include "control_core.h"
+#include "core/control_core.h"
 
 using namespace pendulum::firmware;
 

@@ -2,7 +2,7 @@
 
 #include <cstdint>
 
-#include "shaft_tracker.h"
+#include "core/shaft_tracker.h"
 
 namespace pendulum::firmware {
 

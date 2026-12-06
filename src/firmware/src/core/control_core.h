@@ -2,11 +2,11 @@
 
 #include <cstdint>
 
-#include "control_supervisor.h"
-#include "i_controller.h"
-#include "pendulum_angle_tracker.h"
-#include "safety_monitor.h"
-#include "shaft_tracker.h"
+#include "core/control_supervisor.h"
+#include "core/i_controller.h"
+#include "core/pendulum_angle_tracker.h"
+#include "core/safety_monitor.h"
+#include "core/shaft_tracker.h"
 
 namespace pendulum::firmware {
 

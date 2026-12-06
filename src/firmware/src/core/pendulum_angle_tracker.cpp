@@ -1,4 +1,4 @@
-#include "pendulum_angle_tracker.h"
+#include "core/pendulum_angle_tracker.h"
 
 #include <cmath>
 #include <cstdlib>

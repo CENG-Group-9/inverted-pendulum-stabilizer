@@ -4,13 +4,13 @@
 #include <cstdint>
 #include <limits>
 
-#include "control_core.h"
-#include "duty_limiter.h"
-#include "hardware_constants.h"
-#include "safety_monitor.h"
-#include "state_feedback_controller.h"
-#include "jog_controller.h"
-#include "sweep_controller.h"
+#include "core/control_core.h"
+#include "core/duty_limiter.h"
+#include "config/hardware_constants.h"
+#include "core/safety_monitor.h"
+#include "controllers/state_feedback_controller.h"
+#include "controllers/jog_controller.h"
+#include "controllers/sweep_controller.h"
 
 // Ayarlanabilir tüm değerler ve güvenlik sınırları sadece burada tanımlanır
 namespace pendulum::firmware::config {
@@ -78,9 +78,10 @@ inline constexpr JogConfig kJogConfig{
     0.10F, // ↑/↓ başına %10
     8.0F,  // başlangıçtan ±8 rad'da motor durur; RAY BOYUNA GÖRE AYARLANMALI
     4.0F,  // sınıra son 4 rad'da hız doğrusal olarak düşer
-    0.6F,  // yön tuşu 0.6 sn yenilenmezse motor durur (tuş basılı tutuldukça tekrar olayları gelir)
+    0.3F,  // tuş tekrarı akarken 0.3 sn komut gelmezse motor durur (macOS tekrar aralığı 180 ms)
     // Konum sınırı KAPALI: motor yalnızca tuş basılıyken gider. Sınır switch'i yoksa rayın ucunda tek koruma sıkışma kontrolüdür
     false,
+    0.6F,  // ilk basıştan sonra 0.6 sn gider; macOS tekrar gecikmesi 450 ms (InitialKeyRepeat 30)
 };
 static_assert(kJogConfig.max_duty_ratio <= kMotorLimits.max_duty_ratio, "Jog max duty exceeds the motor driver duty limit");
 static_assert(!kJogConfig.is_travel_limited || kJogConfig.travel_limit_radians < kSafetyLimits.max_position_radians,

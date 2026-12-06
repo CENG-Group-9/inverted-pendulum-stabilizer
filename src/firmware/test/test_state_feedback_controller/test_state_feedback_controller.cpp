@@ -2,7 +2,7 @@
 
 #include <unity.h>
 
-#include "state_feedback_controller.h"
+#include "controllers/state_feedback_controller.h"
 
 using pendulum::firmware::PlantState;
 using pendulum::firmware::StateFeedbackController;

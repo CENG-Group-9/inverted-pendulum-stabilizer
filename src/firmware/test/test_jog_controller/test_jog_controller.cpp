@@ -2,7 +2,7 @@
 
 #include <unity.h>
 
-#include "jog_controller.h"
+#include "controllers/jog_controller.h"
 
 using pendulum::firmware::JogConfig;
 using pendulum::firmware::JogController;
@@ -183,6 +183,65 @@ void test_unrelated_commands_are_ignored() {
     TEST_ASSERT_FLOAT_WITHIN(kTolerance, 0.0F, controller.compute_duty_ratio(at_position(0.0F)));
 }
 
+namespace {
+
+// Tuş tekrarı akarken 0.3 sn, ilk basıştan sonra 0.6 sn bekler
+constexpr JogConfig kKeyRepeatConfig{0.20F, 1.00F, 0.10F, 8.0F, 4.0F, 0.3F, true, 0.6F};
+
+} // namespace
+
+void test_first_press_keeps_the_motor_going_until_key_repeat_starts() {
+    JogController controller{kKeyRepeatConfig};
+    controller.on_operator_command(OperatorCommand::JogRight);
+    controller.advance_time(0.5F);
+    TEST_ASSERT_FLOAT_WITHIN(kTolerance, 0.20F, controller.compute_duty_ratio(at_position(0.0F)));
+}
+
+void test_single_tap_stops_after_the_first_press_timeout() {
+    JogController controller{kKeyRepeatConfig};
+    controller.on_operator_command(OperatorCommand::JogRight);
+    controller.advance_time(0.5F);
+    controller.advance_time(0.2F);
+    TEST_ASSERT_FLOAT_WITHIN(kTolerance, 0.0F, controller.compute_duty_ratio(at_position(0.0F)));
+}
+
+void test_motor_stops_quickly_after_key_repeat_stops() {
+    JogController controller{kKeyRepeatConfig};
+    controller.on_operator_command(OperatorCommand::JogRight);
+    controller.advance_time(0.5F);
+    // İkinci komut tuşun basılı tutulduğunu gösterir; artık kısa zaman aşımı geçerlidir
+    controller.on_operator_command(OperatorCommand::JogRight);
+    controller.advance_time(0.2F);
+    TEST_ASSERT_FLOAT_WITHIN(kTolerance, 0.20F, controller.compute_duty_ratio(at_position(0.0F)));
+    controller.advance_time(0.15F);
+    TEST_ASSERT_FLOAT_WITHIN(kTolerance, 0.0F, controller.compute_duty_ratio(at_position(0.0F)));
+}
+
+void test_opposite_direction_counts_as_a_new_press() {
+    JogController controller{kKeyRepeatConfig};
+    controller.on_operator_command(OperatorCommand::JogRight);
+    controller.advance_time(0.2F);
+    controller.on_operator_command(OperatorCommand::JogLeft);
+    controller.advance_time(0.4F);
+    TEST_ASSERT_FLOAT_WITHIN(kTolerance, -0.20F, controller.compute_duty_ratio(at_position(0.0F)));
+}
+
+void test_press_after_release_gets_the_first_press_timeout_again() {
+    JogController controller{kKeyRepeatConfig};
+    controller.on_operator_command(OperatorCommand::JogRight);
+    controller.advance_time(1.0F);
+    controller.on_operator_command(OperatorCommand::JogRight);
+    controller.advance_time(0.5F);
+    TEST_ASSERT_FLOAT_WITHIN(kTolerance, 0.20F, controller.compute_duty_ratio(at_position(0.0F)));
+}
+
+void test_first_press_timeout_is_never_shorter_than_the_repeat_timeout() {
+    JogController controller{JogConfig{0.20F, 1.00F, 0.10F, 8.0F, 4.0F, 0.5F, true, 0.1F}};
+    controller.on_operator_command(OperatorCommand::JogRight);
+    controller.advance_time(0.4F);
+    TEST_ASSERT_FLOAT_WITHIN(kTolerance, 0.20F, controller.compute_duty_ratio(at_position(0.0F)));
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_is_stopped_until_a_direction_is_chosen);
@@ -206,5 +265,11 @@ int main() {
     RUN_TEST(test_unlimited_mode_still_stops_without_key_repeat);
     RUN_TEST(test_unlimited_mode_still_stops_on_invalid_position);
     RUN_TEST(test_unrelated_commands_are_ignored);
+    RUN_TEST(test_first_press_keeps_the_motor_going_until_key_repeat_starts);
+    RUN_TEST(test_single_tap_stops_after_the_first_press_timeout);
+    RUN_TEST(test_motor_stops_quickly_after_key_repeat_stops);
+    RUN_TEST(test_opposite_direction_counts_as_a_new_press);
+    RUN_TEST(test_press_after_release_gets_the_first_press_timeout_again);
+    RUN_TEST(test_first_press_timeout_is_never_shorter_than_the_repeat_timeout);
     return UNITY_END();
 }

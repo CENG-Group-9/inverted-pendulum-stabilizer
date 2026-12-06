@@ -3,7 +3,7 @@
 
 #include <unity.h>
 
-#include "duty_limiter.h"
+#include "core/duty_limiter.h"
 
 using pendulum::firmware::DutyLimiter;
 using pendulum::firmware::DutyLimits;

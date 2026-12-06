@@ -2,7 +2,7 @@
 
 #include <unity.h>
 
-#include "sweep_controller.h"
+#include "controllers/sweep_controller.h"
 
 using pendulum::firmware::PlantState;
 using pendulum::firmware::SweepConfig;

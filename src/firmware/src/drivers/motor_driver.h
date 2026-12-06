@@ -1,7 +1,7 @@
 #pragma once
 
 #include "driver/gpio.h"
-#include "duty_limiter.h"
+#include "core/duty_limiter.h"
 
 namespace pendulum::firmware {
 
