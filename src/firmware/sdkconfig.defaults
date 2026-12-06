@@ -13,3 +13,9 @@ CONFIG_SPIRAM=y
 CONFIG_SPIRAM_MODE_OCT=y
 CONFIG_SPIRAM_SPEED_80M=y
 CONFIG_SPIRAM_USE_CAPS_ALLOC=y
+# Mobil uygulama WebSocket ile bağlanır (ws://192.168.4.1:80/ws)
+CONFIG_HTTPD_WS_SUPPORT=y
+# Ağ yığını çekirdek 0'da kalır; çekirdek 1 kontrol ve motor görevlerine ayrılır
+CONFIG_LWIP_TCPIP_TASK_AFFINITY_CPU0=y
+# Wi-Fi ve HTTP sunucusuyla uygulama ~900 KB; varsayılan 1 MB bölüm dar kalır, 1,5 MB'lık tek uygulama bölümü kullanılır
+CONFIG_PARTITION_TABLE_SINGLE_APP_LARGE=y

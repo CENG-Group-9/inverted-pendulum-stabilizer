@@ -26,6 +26,7 @@ enum class OperatingProfile {
 };
 inline constexpr OperatingProfile kOperatingProfile{OperatingProfile::ManualJog};
 inline constexpr bool kIsManualJog{kOperatingProfile == OperatingProfile::ManualJog};
+inline constexpr bool kIsBalanceProfile{kOperatingProfile == OperatingProfile::Balance};
 
 // ---- Kontrol döngüsü ----
 // FreeRTOS tick'i 1 kHz (sdkconfig.defaults); 5 ms = 200 Hz
@@ -33,6 +34,33 @@ inline constexpr std::uint32_t kControlPeriodMs{5};
 inline constexpr float kControlPeriodSeconds{static_cast<float>(kControlPeriodMs) / 1000.0F};
 // Bir adım beklenen sürenin bu katından uzun sürerse döngü yetişemiyor demektir
 inline constexpr float kLoopOverrunFactor{3.0F};
+
+// ---- Motor Controller ----
+// State stream bu kadar süre susarsa Motor Controller motoru kendisi kapatır (3 kontrol periyodu)
+inline constexpr std::uint32_t kMotorSampleTimeoutMs{3 * kControlPeriodMs};
+inline constexpr float kMotorSampleTimeoutSeconds{static_cast<float>(kMotorSampleTimeoutMs) / 1000.0F};
+
+// ---- Communication Controller ----
+// Telemetri 20 ms (50 Hz); kontrol döngüsünün her 4. örneği gönderilir
+inline constexpr std::uint32_t kTelemetryPeriodMs{20};
+// "mode," satırı değişmese de bu aralıkla tekrarlanır; mobil uygulama 1 sn sonra eski modu unutur
+inline constexpr std::uint32_t kModeRepeatPeriodMs{500};
+
+// USB seri (UART0) iki şekilde kullanılabilir; ikisi aynı anda olamaz çünkü ikisi de aynı girişi okur
+enum class PcLinkMode {
+    // PC GUI protokolü: CSV telemetri, mode/fault/ack satırları, metin komutları
+    TelemetryProtocol,
+    // Eski renkli terminal: ok tuşlarıyla manuel sürüş, ayrıntılı encoder teşhisi
+    BenchConsole,
+};
+inline constexpr PcLinkMode kPcLinkMode{PcLinkMode::TelemetryProtocol};
+
+// Mobil uygulama ESP32-S3'ün açtığı Wi-Fi ağına bağlanır: ws://192.168.4.1:80/ws
+inline constexpr bool kIsMobileLinkEnabled{true};
+inline constexpr const char* kWifiAccessPointSsid{"pendulum-g9"};
+// WPA2: en az 8 karakter
+inline constexpr const char* kWifiAccessPointPassword{"pendulum396"};
+inline constexpr std::uint8_t kWifiAccessPointChannel{6};
 
 // ---- Motor sürücü ----
 // BTS7960 datasheet: PWM en fazla 25 kHz, besleme 5.5-27.5 V (mutlak sınır 45 V); biz 12 V ve 20 kHz kullanıyoruz.

@@ -30,7 +30,17 @@ constexpr const char* kColorCyan{"\x1b[36m"};
 
 } // namespace
 
-OperatorConsole::OperatorConsole(ControlTask& control_task) : control_task_{control_task} {}
+OperatorConsole::OperatorConsole(StateController& state_controller, QueueHandle_t state_mailbox)
+    : state_controller_{state_controller}, state_mailbox_{state_mailbox} {}
+
+StateSample OperatorConsole::latest_sample() const {
+    StateSample sample{};
+    sample.outputs.mode = ControlMode::Disarmed;
+    if (state_mailbox_ != nullptr) {
+        static_cast<void>(xQueuePeek(state_mailbox_, &sample, 0));
+    }
+    return sample;
+}
 
 OperatorConsole::~OperatorConsole() {
     if (task_handle_ != nullptr) {
@@ -62,7 +72,7 @@ void OperatorConsole::run() {
         }
 
         const std::int64_t now_microseconds{esp_timer_get_time()};
-        const bool is_running{control_task_.snapshot().outputs.mode == ControlMode::Running};
+        const bool is_running{latest_sample().outputs.mode == ControlMode::Running};
         const std::int64_t status_period{is_running ? kRunningStatusPeriodMicroseconds : kIdleStatusPeriodMicroseconds};
         if (now_microseconds - last_status_microseconds >= status_period) {
             last_status_microseconds = now_microseconds;
@@ -140,7 +150,7 @@ void OperatorConsole::handle_arrow_key(int final_character) {
     }
 
     // Hata varken ok tuşları hareket ettirmez; önce hata operatör onayıyla temizlenmelidir
-    const ControlMode mode{control_task_.snapshot().outputs.mode};
+    const ControlMode mode{latest_sample().outputs.mode};
     if (mode == ControlMode::Faulted) {
         std::printf("%s HATA var: önce r ile temizle (araba ortada olmalı)%s\n", kColorRed, kColorReset);
         std::fflush(stdout);
@@ -160,7 +170,7 @@ void OperatorConsole::handle_arrow_key(int final_character) {
 }
 
 bool OperatorConsole::post_command_checked(OperatorCommand command) {
-    if (!control_task_.post_command(command)) {
+    if (!state_controller_.post_command(CommandRequest{command, 0, false, CommandSource::BenchConsole})) {
         ESP_LOGW(kLogTag, "Command queue full, command dropped");
         return false;
     }
@@ -174,7 +184,7 @@ void OperatorConsole::post_and_report(OperatorCommand command) {
     if (command == OperatorCommand::Start) {
         // Kontrol döngüsünün komutu işlemesi için birkaç adım beklenir
         vTaskDelay(pdMS_TO_TICKS(50));
-        const ControlSnapshot snapshot{control_task_.snapshot()};
+        const StateSample snapshot{latest_sample()};
         if (snapshot.last_start_rejection != StartRejection::None) {
             std::printf("%s Başlatma reddedildi: %s%s\n", kColorRed, to_string(snapshot.last_start_rejection),
                         kColorReset);
@@ -195,7 +205,7 @@ void OperatorConsole::print_help() const {
 }
 
 void OperatorConsole::print_status() {
-    const ControlSnapshot snapshot{control_task_.snapshot()};
+    const StateSample snapshot{latest_sample()};
     const ControlOutputs& outputs{snapshot.outputs};
     const PlantState& plant{outputs.plant_state};
 

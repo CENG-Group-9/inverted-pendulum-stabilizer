@@ -12,7 +12,14 @@ idf_component_register(
         state_feedback_controller.cpp
         sweep_controller.cpp
         jog_controller.cpp
-        control_task.cpp
+        state_stream.cpp
+        state_controller.cpp
+        motor_command.cpp
+        motor_controller.cpp
+        wire_protocol.cpp
+        communication_controller.cpp
+        pc_serial_link.cpp
+        mobile_websocket_link.cpp
         operator_console.cpp
         status_led.cpp
-    PRIV_REQUIRES esp_driver_pcnt esp_timer esp_system)
+    PRIV_REQUIRES esp_driver_pcnt esp_timer esp_system esp_wifi esp_netif esp_event nvs_flash esp_http_server)

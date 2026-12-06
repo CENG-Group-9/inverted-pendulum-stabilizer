@@ -1,14 +1,18 @@
 #pragma once
 
-#include "control_task.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/queue.h"
+#include "freertos/task.h"
+#include "state_controller.h"
 
 namespace pendulum::firmware {
 
-// USB seri konsolundan komut alır ve durumu yazar; kontrol döngüsünün parçası değildir.
-// Bu yalnızca geçici bir bench arayüzüdür, GUI protokolü değildir.
+// USB seri konsolundan tuşla komut alır ve renkli durum yazar (config::PcLinkMode::BenchConsole).
+// Bu yalnızca bench arayüzüdür, GUI protokolü değildir; durumu state stream'den okur.
 class OperatorConsole final {
 public:
-    explicit OperatorConsole(ControlTask& control_task);
+    // state_mailbox: StateStream::subscribe(1) ile açılmış posta kutusu
+    OperatorConsole(StateController& state_controller, QueueHandle_t state_mailbox);
     ~OperatorConsole();
 
     OperatorConsole(const OperatorConsole&) = delete;
@@ -29,8 +33,10 @@ private:
     void post_and_report(OperatorCommand command);
     void print_help() const;
     void print_status();
+    [[nodiscard]] StateSample latest_sample() const;
 
-    ControlTask& control_task_;
+    StateController& state_controller_;
+    QueueHandle_t state_mailbox_;
     TaskHandle_t task_handle_{nullptr};
     EscapeState escape_state_{EscapeState::None};
     std::int32_t previous_cart_count_{0};

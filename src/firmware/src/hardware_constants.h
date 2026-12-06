@@ -23,6 +23,10 @@ inline constexpr std::int32_t kPendulumCountsPerRevolution{kPendulumEncoderPulse
 inline constexpr float kPendulumIndexAngleRadians{0.0F};
 inline constexpr std::int32_t kPendulumEncoderDirectionSign{1};
 
+// Motor milindeki makaranın yarıçapı: 1 rad mil dönüşü = bu kadar metre araba yolu.
+// Donanım özetindeki değer (3,175 mm); kayış ve makara takılınca ölçülüp doğrulanmalı
+inline constexpr float kPulleyRadiusMeters{0.003175F};
+
 // +1: ileri duty sayımı artırır, -1: azaltır; ilk testte doğrulanır
 inline constexpr std::int32_t kCartEncoderDirectionSign{1};
 
