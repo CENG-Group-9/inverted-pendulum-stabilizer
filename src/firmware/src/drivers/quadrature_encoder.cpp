@@ -2,6 +2,7 @@
 
 #include "esp_attr.h"
 #include "esp_err.h"
+#include "esp_rom_sys.h"
 
 namespace pendulum::firmware {
 
@@ -12,6 +13,8 @@ constexpr int kCounterHighLimit{30000};
 constexpr int kCounterLowLimit{-30000};
 // 10 mikrosaniyeden kısa darbeler gürültü sayılır; gerçek darbeler bundan çok uzundur
 constexpr std::uint32_t kGlitchFilterNanoseconds{10000};
+// Pull-up açıldıktan sonra hatların yükselip filtreden geçmesi için beklenen süre
+constexpr std::uint32_t kInputSettleMicroseconds{1000};
 
 void configure_channel(pcnt_unit_handle_t unit, gpio_num_t edge_pin, gpio_num_t level_pin,
                        bool is_channel_a, pcnt_channel_handle_t& channel) {
@@ -68,6 +71,8 @@ QuadratureEncoder::QuadratureEncoder(const QuadratureEncoderPins& pins) : pins_{
     ESP_ERROR_CHECK(gpio_pullup_en(pins.channel_b));
 
     ESP_ERROR_CHECK(pcnt_unit_enable(unit_));
+    // Hatlar oturmadan sayaç sıfırlanırsa pull-up'ın yükselen kenarları sahte sayım olarak eklenir
+    esp_rom_delay_us(kInputSettleMicroseconds);
     ESP_ERROR_CHECK(pcnt_unit_clear_count(unit_));
     ESP_ERROR_CHECK(pcnt_unit_start(unit_));
 
