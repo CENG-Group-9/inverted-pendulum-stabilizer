@@ -22,13 +22,12 @@ class DigitalTwin {
   public:
     DigitalTwin()
         : shader_(PENDULUM_SHADER_DIR "/model.vert", PENDULUM_SHADER_DIR "/model.frag"),
-          camera_(glm::vec3(1.773812f, 0.213877f, 0.050505f), 
-                  glm::vec3(0.000000f, 1.000000f, 0.000000f), 
-                  -179.397202f, -6.589843f) 
+          camera_(glm::vec3(-1.818836f, 0.357996f, 0.045632f),
+                  glm::vec3(0.000000f, 1.000000f, 0.000000f), 1.587995f, -7.255858f)
     {
         Mesh::initWhiteTexture();
 
-        lights_.setDirLight(glm::vec3(-0.4F, -1.0F, -0.6F), glm::vec3(0.8F, 0.8F, 0.8F));
+        lights_.setDirLight(glm::vec3(0.4F, -1.0F, 0.6F), glm::vec3(0.8F, 0.8F, 0.8F));
         lights_.addPointLight(glm::vec3(0.0, -0.5, 0.0), glm::vec3(0.8, 0.8, 0.8));
 
         entities_.reserve(3);

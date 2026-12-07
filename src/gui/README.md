@@ -78,6 +78,14 @@ cmake --build --preset debug
   folder afterwards requires deleting `build/debug` and reconfiguring, because
   the path is baked in at configure time.
 
+## Build
+
+When everything is ready get into the gui directory and run:
+```bash
+cmake -B build
+./build.sh
+./build/debug/pendulum-gui
+```
 ## Serial connection
 
 The port and baud rate are chosen in the **Serial Port** window at runtime;
