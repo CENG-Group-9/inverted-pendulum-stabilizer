@@ -7,7 +7,8 @@ Project of Group-9 for Gebze Technical University CSE396 class which aims to bal
   - `core/` — data, units, parsing, interfaces (`pendulum_gui_core`, testable without a display)
   - `app/` — executable, wires sources to views
   - `twin/`, `plots/`, `control_panel/` — view modules (to be added; they may depend on `core/` only)
-- `src/models/` — `environment.yml` plus the `rl/` and `lqr/` model work
+- `src/models/` — `environment.yml` plus the `rl/` and `lqr/` model work (see
+  [`src/models/README.md`](src/models/README.md))
 
 ## Setup for development and build
 ### GUI

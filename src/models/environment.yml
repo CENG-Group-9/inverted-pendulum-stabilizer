@@ -12,3 +12,4 @@ dependencies:
     - gymnasium
     - stable-baselines3
     - mujoco
+    - torch
